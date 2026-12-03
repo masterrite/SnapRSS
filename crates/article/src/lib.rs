@@ -184,11 +184,17 @@ pub fn resolve_lazy_images(html: &str) -> String {
         sel.select("img")
             .iter()
             .flat_map(|el| {
-                ["src", "data-src", "data-original", "data-lazy-src", "data-url"]
-                    .iter()
-                    .filter_map(|a| el.attr(a).map(|v| v.trim().to_string()))
-                    .filter(|v| !v.is_empty())
-                    .collect::<Vec<_>>()
+                [
+                    "src",
+                    "data-src",
+                    "data-original",
+                    "data-lazy-src",
+                    "data-url",
+                ]
+                .iter()
+                .filter_map(|a| el.attr(a).map(|v| v.trim().to_string()))
+                .filter(|v| !v.is_empty())
+                .collect::<Vec<_>>()
             })
             .collect()
     };
@@ -196,7 +202,8 @@ pub fn resolve_lazy_images(html: &str) -> String {
     for ns in doc.select("noscript").iter() {
         let inside = srcs(&ns);
         let elsewhere = |src: &String| {
-            everywhere.iter().filter(|s| *s == src).count() > inside.iter().filter(|s| *s == src).count()
+            everywhere.iter().filter(|s| *s == src).count()
+                > inside.iter().filter(|s| *s == src).count()
         };
         let inner = ns.inner_html().to_string();
         if inner.trim().is_empty() || inside.iter().any(elsewhere) {
@@ -300,10 +307,17 @@ fn lazy_src(el: &dom_query::Selection<'_>) -> Option<String> {
     // `data-original` is common.
     // `data-url` is Webtoon's: every comic panel is a blank until its script
     // copies that in.
-    ["data-src", "data-original", "data-lazy-src", "data-actualsrc", "data-url", "file"]
-        .iter()
-        .filter_map(|a| el.attr(a).map(|v| v.trim().to_string()))
-        .find(|v| !v.is_empty() && !v.starts_with("data:"))
+    [
+        "data-src",
+        "data-original",
+        "data-lazy-src",
+        "data-actualsrc",
+        "data-url",
+        "file",
+    ]
+    .iter()
+    .filter_map(|a| el.attr(a).map(|v| v.trim().to_string()))
+    .find(|v| !v.is_empty() && !v.starts_with("data:"))
 }
 
 /// A `src` that is only there until script replaces it: empty, any inline
@@ -407,7 +421,11 @@ fn webtoon_episode(html: &str, url: &url::Url) -> Option<Article> {
         .iter()
         .filter_map(|img| {
             let current = img.attr("src").map(|s| s.to_string()).unwrap_or_default();
-            let src = if is_placeholder(&current) { lazy_src(&img)? } else { current };
+            let src = if is_placeholder(&current) {
+                lazy_src(&img)?
+            } else {
+                current
+            };
             let mut u = url.join(src.trim()).ok()?;
             if u.host_str() == Some("webtoon-phinf.pstatic.net") {
                 u.set_host(Some("swebtoon-phinf.pstatic.net")).ok()?;
@@ -476,7 +494,12 @@ pub fn keep_lead_image(extracted: &str, summary: &str) -> String {
         .iter()
         .filter_map(|el| {
             let src = el.attr("src")?.trim().to_string();
-            (!src.is_empty()).then(|| (src, el.attr("alt").map(|a| a.to_string()).unwrap_or_default()))
+            (!src.is_empty()).then(|| {
+                (
+                    src,
+                    el.attr("alt").map(|a| a.to_string()).unwrap_or_default(),
+                )
+            })
         })
         .next();
     let Some((src, alt)) = lead else {
@@ -508,7 +531,12 @@ pub fn keep_lead_image(extracted: &str, summary: &str) -> String {
 /// picture away but the first, which `keep_lead_image` put back.
 pub fn feed_is_fuller(feed: &str, extracted: &str) -> bool {
     let images = |html: &str| Document::from(html).select("img[src]").length();
-    let letters = |html: &str| to_plain_text(html).chars().filter(|c| !c.is_whitespace()).count();
+    let letters = |html: &str| {
+        to_plain_text(html)
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .count()
+    };
     // "About as much": the page often adds a caption or a byline the feed
     // leaves out, so a little less still counts as the whole article.
     images(feed) > images(extracted) && letters(feed) * 10 >= letters(extracted) * 8
@@ -576,7 +604,10 @@ pub fn charset_from_content_type(content_type: &str) -> Option<&'static encoding
 /// The charset a page declares in a `<meta>` near its top.
 fn charset_from_meta(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
     let head = &bytes[..bytes.len().min(4096)];
-    let text: String = head.iter().map(|&b| (b as char).to_ascii_lowercase()).collect();
+    let text: String = head
+        .iter()
+        .map(|&b| (b as char).to_ascii_lowercase())
+        .collect();
     let mut from = 0;
     while let Some(i) = text[from..].find("<meta") {
         let start = from + i;
@@ -618,36 +649,43 @@ pub fn decode_entities(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         let tail = &rest[i..];
-        let decoded = tail[1..].find(';').filter(|&j| (1..=10).contains(&j)).and_then(|j| {
-            let name = &tail[1..=j];
-            let ch = match name {
-                "amp" => '&',
-                "lt" => '<',
-                "gt" => '>',
-                "quot" => '"',
-                "apos" => '\'',
-                "nbsp" => ' ',
-                "hellip" => '…',
-                "mdash" => '—',
-                "ndash" => '–',
-                "lsquo" => '‘',
-                "rsquo" => '’',
-                "ldquo" => '“',
-                "rdquo" => '”',
-                "laquo" => '«',
-                "raquo" => '»',
-                "middot" => '·',
-                "copy" => '©',
-                "reg" => '®',
-                "trade" => '™',
-                _ if name.starts_with("#x") || name.starts_with("#X") => {
-                    u32::from_str_radix(&name[2..], 16).ok().and_then(char::from_u32)?
-                }
-                _ if name.starts_with('#') => name[1..].parse().ok().and_then(char::from_u32)?,
-                _ => return None,
-            };
-            Some((ch, j + 2))
-        });
+        let decoded = tail[1..]
+            .find(';')
+            .filter(|&j| (1..=10).contains(&j))
+            .and_then(|j| {
+                let name = &tail[1..=j];
+                let ch = match name {
+                    "amp" => '&',
+                    "lt" => '<',
+                    "gt" => '>',
+                    "quot" => '"',
+                    "apos" => '\'',
+                    "nbsp" => ' ',
+                    "hellip" => '…',
+                    "mdash" => '—',
+                    "ndash" => '–',
+                    "lsquo" => '‘',
+                    "rsquo" => '’',
+                    "ldquo" => '“',
+                    "rdquo" => '”',
+                    "laquo" => '«',
+                    "raquo" => '»',
+                    "middot" => '·',
+                    "copy" => '©',
+                    "reg" => '®',
+                    "trade" => '™',
+                    _ if name.starts_with("#x") || name.starts_with("#X") => {
+                        u32::from_str_radix(&name[2..], 16)
+                            .ok()
+                            .and_then(char::from_u32)?
+                    }
+                    _ if name.starts_with('#') => {
+                        name[1..].parse().ok().and_then(char::from_u32)?
+                    }
+                    _ => return None,
+                };
+                Some((ch, j + 2))
+            });
         match decoded {
             Some((ch, len)) => {
                 out.push(ch);
@@ -691,30 +729,49 @@ pub fn feed_links(html: &str, base: &str) -> Vec<FeedLink> {
     let base_url = document_base(&doc, base);
     let mut out: Vec<FeedLink> = Vec::new();
     for link in doc.select("link[href]").iter() {
-        let rel = link.attr("rel").map(|r| r.to_ascii_lowercase()).unwrap_or_default();
-        if !rel.split_whitespace().any(|r| r == "alternate" || r == "feed") {
+        let rel = link
+            .attr("rel")
+            .map(|r| r.to_ascii_lowercase())
+            .unwrap_or_default();
+        if !rel
+            .split_whitespace()
+            .any(|r| r == "alternate" || r == "feed")
+        {
             continue;
         }
-        let ty = link.attr("type").map(|t| t.to_ascii_lowercase()).unwrap_or_default();
-        let is_feed = ty.contains("rss") || ty.contains("atom") || ty.contains("feed+json")
+        let ty = link
+            .attr("type")
+            .map(|t| t.to_ascii_lowercase())
+            .unwrap_or_default();
+        let is_feed = ty.contains("rss")
+            || ty.contains("atom")
+            || ty.contains("feed+json")
             || (ty.is_empty() && rel.split_whitespace().any(|r| r == "feed"));
         if !is_feed {
             continue;
         }
-        let Some(href) = link.attr("href").map(|h| h.trim().to_string()).filter(|h| !h.is_empty()) else {
+        let Some(href) = link
+            .attr("href")
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+        else {
             continue;
         };
         let resolved = match &base_url {
             Some(b) => b.join(&href).map(|u| u.to_string()).ok(),
             None => url::Url::parse(&href).map(|u| u.to_string()).ok(),
         };
-        let Some(url) = resolved.filter(|u| u.starts_with("http://") || u.starts_with("https://")) else {
+        let Some(url) = resolved.filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        else {
             continue;
         };
         if out.iter().any(|f| f.url == url) {
             continue;
         }
-        let title = link.attr("title").map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let title = link
+            .attr("title")
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
         out.push(FeedLink { url, title });
     }
     out
@@ -739,26 +796,39 @@ fn document_base(doc: &Document, base: &str) -> Option<url::Url> {
 /// resolved against the page alone pointed somewhere else and was not found.
 pub fn icon_links(html: &str, base: &str) -> Vec<String> {
     let doc = Document::from(html);
-    let Some(base_url) = document_base(&doc, base) else { return Vec::new() };
+    let Some(base_url) = document_base(&doc, base) else {
+        return Vec::new();
+    };
     let mut scored: Vec<(i32, usize, String)> = Vec::new();
     for (i, link) in doc.select("link[href]").iter().enumerate() {
-        let rel = link.attr("rel").map(|r| r.to_ascii_lowercase()).unwrap_or_default();
+        let rel = link
+            .attr("rel")
+            .map(|r| r.to_ascii_lowercase())
+            .unwrap_or_default();
         let rels: Vec<&str> = rel.split_whitespace().collect();
         let touch = rels.iter().any(|r| r.starts_with("apple-touch-icon"));
         if !rels.contains(&"icon") && !touch {
             continue;
         }
-        let Some(href) = link.attr("href").map(|h| h.trim().to_string()).filter(|h| !h.is_empty()) else {
+        let Some(href) = link
+            .attr("href")
+            .map(|h| h.trim().to_string())
+            .filter(|h| !h.is_empty())
+        else {
             continue;
         };
-        let Ok(u) = base_url.join(&href) else { continue };
+        let Ok(u) = base_url.join(&href) else {
+            continue;
+        };
         if !matches!(u.scheme(), "http" | "https") {
             continue;
         }
         // Smaller is better up to 32px; unsized comes after sized-small.
-        let size = link
-            .attr("sizes")
-            .and_then(|s| s.split(['x', 'X']).next().and_then(|n| n.trim().parse::<i32>().ok()));
+        let size = link.attr("sizes").and_then(|s| {
+            s.split(['x', 'X'])
+                .next()
+                .and_then(|n| n.trim().parse::<i32>().ok())
+        });
         let mut score = match size {
             Some(n) if (16..=64).contains(&n) => (n - 32).abs() / 16,
             None => 3,

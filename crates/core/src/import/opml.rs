@@ -34,6 +34,12 @@ pub enum OpmlError {
     Db(#[from] DbError),
 }
 
+impl From<rusqlite::Error> for OpmlError {
+    fn from(e: rusqlite::Error) -> Self {
+        DbError::from(e).into()
+    }
+}
+
 /// One parsed outline. Folders carry children; feeds carry a URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outline {
@@ -84,7 +90,9 @@ fn lenient_unescape(raw: &str) -> String {
                 "apos" => Some('\''),
                 "nbsp" => Some(' '),
                 _ if name.starts_with("#x") || name.starts_with("#X") => {
-                    u32::from_str_radix(&name[2..], 16).ok().and_then(char::from_u32)
+                    u32::from_str_radix(&name[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
                 }
                 _ if name.starts_with('#') => name[1..].parse().ok().and_then(char::from_u32),
                 _ => None,
@@ -244,13 +252,12 @@ fn root_element(text: &str) -> Option<String> {
             rest = &r[r.find("-->")? + 3..];
         } else if rest.starts_with("<?") || rest.starts_with("<!") {
             rest = &rest[rest.find('>')? + 1..];
-        } else if let Some(r) = rest.strip_prefix('<') {
+        } else {
+            let r = rest.strip_prefix('<')?;
             let end = r.find(|c: char| c.is_whitespace() || c == '>' || c == '/')?;
             let name = &r[..end];
             let local = name.rsplit(':').next().unwrap_or(name);
             return Some(local.to_ascii_lowercase());
-        } else {
-            return None;
         }
     }
 }
@@ -260,7 +267,13 @@ fn decode(bytes: &[u8]) -> String {
     let utf16 = |le: bool| {
         let units: Vec<u16> = bytes[2..]
             .chunks_exact(2)
-            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .map(|c| {
+                if le {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
             .collect();
         String::from_utf16_lossy(&units)
     };
@@ -289,34 +302,30 @@ pub fn import_str(db: &mut Db, xml: &str) -> Result<ImportReport, OpmlError> {
     let known: HashSet<String> = {
         let mut stmt = db
             .conn()
-            .prepare("SELECT xml_url FROM feeds WHERE xml_url IS NOT NULL AND xml_url <> ''")
-            .map_err(DbError::from)?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(DbError::from)?;
+            .prepare("SELECT xml_url FROM feeds WHERE xml_url IS NOT NULL AND xml_url <> ''")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         // Earlier imports stored URLs untrimmed.
-        rows.filter_map(Result::ok).map(|u| u.trim().to_string()).collect()
+        rows.filter_map(Result::ok)
+            .map(|u| u.trim().to_string())
+            .collect()
     };
     let mut seen = known;
 
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
+    let tx = db.conn_mut().transaction()?;
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    let pre_max_id: i64 = tx
-        .query_row("SELECT COALESCE(MAX(id), 0) FROM feeds", [], |r| r.get(0))
-        .map_err(DbError::from)?;
+    let pre_max_id: i64 =
+        tx.query_row("SELECT COALESCE(MAX(id), 0) FROM feeds", [], |r| r.get(0))?;
     // After what is already at the top level, not interleaved with it.
-    let root_offset: i64 = tx
-        .query_row(
-            "SELECT COALESCE(MAX(row_to_parent), -1) + 1 FROM feeds WHERE parent_id IS NULL",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(DbError::from)?;
+    let root_offset: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(row_to_parent), -1) + 1 FROM feeds WHERE parent_id IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
     let mut row = root_offset;
     insert_all(&tx, &roots, None, &mut row, &mut seen, &mut report, &now)?;
     // Re-importing a file with folders made a second, empty copy of each.
-    super::quiterss::merge_duplicate_folders(&tx, pre_max_id).map_err(DbError::from)?;
-    tx.commit().map_err(DbError::from)?;
+    super::quiterss::merge_duplicate_folders(&tx, pre_max_id)?;
+    tx.commit()?;
 
     db.recompute_counters()?;
     Ok(report)
@@ -338,21 +347,20 @@ fn insert_all(
         let this_row = *row;
         if let Some(url) = node.xml_url.as_deref() {
             if seen.insert(url.to_string()) {
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT INTO feeds (kind, parent_id, row_to_parent, text, title,
                                         description, xml_url, html_url, created)
                      VALUES (1, ?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7)",
-                    params![
-                        parent,
-                        this_row,
-                        node.title,
-                        node.description,
-                        url,
-                        node.html_url,
-                        now
-                    ],
-                )
-                .map_err(DbError::from)?;
+                )?
+                .execute(params![
+                    parent,
+                    this_row,
+                    node.title,
+                    node.description,
+                    url,
+                    node.html_url,
+                    now
+                ])?;
                 *row += 1;
                 report.feeds += 1;
             } else {
@@ -362,12 +370,11 @@ fn insert_all(
             // They are kept, right after the feed, rather than dropped unseen.
             insert_all(tx, &node.children, parent, row, seen, report, now)?;
         } else {
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO feeds (kind, parent_id, row_to_parent, text, xml_url)
                  VALUES (0, ?1, ?2, ?3, '')",
-                params![parent, this_row, node.title],
-            )
-            .map_err(DbError::from)?;
+            )?
+            .execute(params![parent, this_row, node.title])?;
             *row += 1;
             let id = tx.last_insert_rowid();
             report.folders += 1;

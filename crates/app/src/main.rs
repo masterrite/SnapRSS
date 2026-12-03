@@ -2,11 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod alerts;
+#[cfg(test)]
+mod bench;
 mod commands;
 mod icons;
 mod tray_badge;
-#[cfg(test)]
-mod bench;
 
 use std::sync::Arc;
 
@@ -44,7 +44,9 @@ fn main() {
         // started again from the Start menu while it sat in the tray, it ran
         // a second copy, with a second tray icon and a second poller writing
         // to the same database.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| reveal(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            reveal(app)
+        }))
         .plugin(tauri_plugin_opener::init())
         // Endpoints are set per check from the `updates.repo` setting; the
         // public key the downloads are verified against is in tauri.conf.json.
@@ -54,7 +56,10 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         // The startup entry passes no arguments: whether the window starts
         // minimised is the "Start minimised" setting and nothing else.
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             // One SQLite file in the platform's app-data directory:
             // %APPDATA%\SnapRSS on Windows, ~/.local/share/SnapRSS on Linux,
@@ -148,7 +153,9 @@ fn main() {
                     Start::Minimised
                 };
                 #[cfg(windows)]
-                let placed = placement.as_deref().and_then(|p| placement::place_hidden(&w, p, start));
+                let placed = placement
+                    .as_deref()
+                    .and_then(|p| placement::place_hidden(&w, p, start));
                 #[cfg(not(windows))]
                 let placed: Option<bool> = {
                     let _ = placement;
@@ -216,7 +223,9 @@ fn main() {
                     }
 
                     // New version: a few minutes after start, then daily.
-                    if ticks == UPDATE_CHECK_FIRST_TICK || ticks.is_multiple_of(UPDATE_CHECK_EVERY_TICKS) {
+                    if ticks == UPDATE_CHECK_FIRST_TICK
+                        || ticks.is_multiple_of(UPDATE_CHECK_EVERY_TICKS)
+                    {
                         let auto = {
                             let state = handle.state::<AppState>();
                             let db = state.db.lock().await;
@@ -295,12 +304,8 @@ fn main() {
                     // fetching" is visible whenever it happens and not only
                     // when the button was pressed.
                     let h = handle.clone();
-                    let fetched = snaprss_fetch::fetch_all(
-                        &state.http,
-                        &state.fetch_cfg,
-                        due,
-                        6,
-                        move |p| {
+                    let fetched =
+                        snaprss_fetch::fetch_all(&state.http, &state.fetch_cfg, due, 6, move |p| {
                             use tauri::Emitter;
                             let _ = h.emit(
                                 "update-progress",
@@ -309,9 +314,8 @@ fn main() {
                                     "title": p.title, "ok": p.ok,
                                 }),
                             );
-                        },
-                    )
-                    .await;
+                        })
+                        .await;
 
                     let mut db = state.db.lock().await;
                     match snaprss_fetch::apply_fetched(&mut db, fetched) {
@@ -346,7 +350,9 @@ fn main() {
                 // Close means hide when the user asked for that. The tray menu
                 // and Exit set `quitting` first, so there is always a way out.
                 let state = window.state::<AppState>();
-                if state.close_to_tray.load(std::sync::atomic::Ordering::Relaxed)
+                if state
+                    .close_to_tray
+                    .load(std::sync::atomic::Ordering::Relaxed)
                     && !state.quitting.load(std::sync::atomic::Ordering::Relaxed)
                 {
                     api.prevent_close();
@@ -420,8 +426,9 @@ fn main() {
 fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show SnapRSS", true, None::<&str>)?;
     let update = MenuItem::with_id(app, "update", "Update all feeds", true, None::<&str>)?;
+    let mark_read = MenuItem::with_id(app, "markread", "Mark all read", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &update, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &update, &mark_read, &quit])?;
 
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().unwrap())
@@ -434,6 +441,21 @@ fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                 use tauri::Emitter;
                 let _ = app.emit("tray-update", ());
                 reveal(app);
+            }
+            // Done here rather than in the window, so it works while the
+            // window is hidden in the tray, and the window is left hidden.
+            "markread" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let ids =
+                        commands::mark_scope_read(app.state::<AppState>(), "all".into()).await;
+                    if let Ok(ids) = ids {
+                        tray_badge::refresh(&app).await;
+                        use tauri::Emitter;
+                        // The window reloads its lists and can undo it.
+                        let _ = app.emit("tray-marked-read", ids);
+                    }
+                });
             }
             "quit" => {
                 #[cfg(windows)]
@@ -505,11 +527,13 @@ pub mod placement {
     use std::sync::Mutex;
     use tauri::Manager;
     use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowPlacement, SetWindowPlacement, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOZORDER,
-        SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, WINDOWPLACEMENT,
-        WPF_RESTORETOMAXIMIZED,
+        GetWindowPlacement, SetWindowPlacement, SetWindowPos, ShowWindow, SWP_NOACTIVATE,
+        SWP_NOZORDER, SW_HIDE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE,
+        SW_SHOWNORMAL, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
     };
 
     use crate::commands::AppState;
@@ -536,8 +560,12 @@ pub mod placement {
                 return None;
             }
             let max = wp.showCmd == SW_SHOWMAXIMIZED as u32
-                || (wp.showCmd == SW_SHOWMINIMIZED as u32 && wp.flags & WPF_RESTORETOMAXIMIZED != 0);
-            Some(format!("{},{},{},{},{}", r.left, r.top, r.right, r.bottom, max as u8))
+                || (wp.showCmd == SW_SHOWMINIMIZED as u32
+                    && wp.flags & WPF_RESTORETOMAXIMIZED != 0);
+            Some(format!(
+                "{},{},{},{},{}",
+                r.left, r.top, r.right, r.bottom, max as u8
+            ))
         }
     }
 
@@ -567,13 +595,23 @@ pub mod placement {
     /// resize the window again. Done after showing, both were visible as the
     /// window opening at the default size and then jumping.
     pub fn place_hidden(w: &tauri::WebviewWindow, saved: &str, start: Start) -> Option<bool> {
-        let v: Vec<i32> = saved.split(',').filter_map(|p| p.trim().parse().ok()).collect();
-        let [left, top, right, bottom, max] = v[..] else { return None };
+        let v: Vec<i32> = saved
+            .split(',')
+            .filter_map(|p| p.trim().parse().ok())
+            .collect();
+        let [left, top, right, bottom, max] = v[..] else {
+            return None;
+        };
         if right - left < 200 || bottom - top < 150 {
             return None;
         }
         let hwnd = hwnd(w)?;
-        let rect = RECT { left, top, right, bottom };
+        let rect = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
         let max = max != 0;
         // SAFETY: a live window handle, and placements built above.
         unsafe {
@@ -592,8 +630,15 @@ pub mod placement {
                 mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
                 if GetMonitorInfoW(mon, &mut mi) != 0 {
                     let a = mi.rcWork;
-                    SetWindowPos(hwnd, std::ptr::null_mut(), a.left, a.top, a.right - a.left, a.bottom - a.top,
-                                 SWP_NOACTIVATE | SWP_NOZORDER);
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        a.left,
+                        a.top,
+                        a.right - a.left,
+                        a.bottom - a.top,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
                 }
             }
         }
@@ -674,7 +719,8 @@ pub enum Start {
 /// Set when the window started hidden in the tray and was maximised when
 /// SnapRSS last closed: a hidden window cannot carry "maximised", so the first
 /// time it is shown it is maximised then.
-static MAXIMISE_ON_REVEAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MAXIMISE_ON_REVEAL: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Whether the window has been on screen since SnapRSS started. Until it
 /// has, its placement is not saved: a window started in the tray is not
@@ -686,8 +732,12 @@ static PENDING_SHOW: std::sync::Mutex<Option<(Start, bool)>> = std::sync::Mutex:
 
 /// Show the window placed at startup, once.
 fn show_pending(app: &tauri::AppHandle) {
-    let Some((start, max)) = PENDING_SHOW.lock().unwrap().take() else { return };
-    let Some(w) = app.get_webview_window("main") else { return };
+    let Some((start, max)) = PENDING_SHOW.lock().unwrap().take() else {
+        return;
+    };
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
     let w2 = w.clone();
     SHOWN_ONCE.store(true, std::sync::atomic::Ordering::Relaxed);
     let _ = w.run_on_main_thread(move || {
@@ -729,14 +779,22 @@ fn window_ready(app: tauri::AppHandle) {
 /// No saved place yet: most of the screen it is on, centred, rather than a
 /// fixed size that is too big for a laptop and small on a large monitor.
 fn first_run_size(w: &tauri::WebviewWindow) {
-    let monitor = w.current_monitor().ok().flatten().or_else(|| w.primary_monitor().ok().flatten());
+    let monitor = w
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| w.primary_monitor().ok().flatten());
     let Some(m) = monitor else { return };
     let area = m.work_area();
     let scale = m.scale_factor();
     let min_w = (900.0 * scale) as u32;
     let min_h = (560.0 * scale) as u32;
-    let width = ((area.size.width as f64 * 0.8) as u32).max(min_w).min(area.size.width);
-    let height = ((area.size.height as f64 * 0.85) as u32).max(min_h).min(area.size.height);
+    let width = ((area.size.width as f64 * 0.8) as u32)
+        .max(min_w)
+        .min(area.size.width);
+    let height = ((area.size.height as f64 * 0.85) as u32)
+        .max(min_h)
+        .min(area.size.height);
     let x = area.position.x + (area.size.width.saturating_sub(width) / 2) as i32;
     let y = area.position.y + (area.size.height.saturating_sub(height) / 2) as i32;
     let _ = w.set_size(tauri::PhysicalSize::new(width, height));

@@ -626,7 +626,11 @@ fn filters_apply_labels_on_arrival() {
     db.conn()
         .execute("INSERT INTO labels (id, name) VALUES (4, 'Work')", [])
         .unwrap();
-    add_filter(&db, &[("author", "contains", "vogel")], &[("add_label", Some("4"))]);
+    add_filter(
+        &db,
+        &[("author", "contains", "vogel")],
+        &[("add_label", Some("4"))],
+    );
 
     let parsed = feed_rs::parser::parse(ATOM.as_bytes()).unwrap();
     ingest(&mut db, id, &parsed, &IngestRules::default()).unwrap();
@@ -698,7 +702,9 @@ fn body(xml: &str) -> Result<FetchOutcome, snaprss_fetch::FetchError> {
 }
 
 fn rows(db: &Db) -> i64 {
-    db.conn().query_row("SELECT COUNT(*) FROM news", [], |r| r.get(0)).unwrap()
+    db.conn()
+        .query_row("SELECT COUNT(*) FROM news", [], |r| r.get(0))
+        .unwrap()
 }
 
 #[test]
@@ -727,15 +733,27 @@ fn a_new_guid_at_the_same_link_and_title_is_a_new_article() {
     };
     let (mut db, id) = db_with_feed("https://s.test/rss");
     let rules = IngestRules::load(&db, id).unwrap();
-    let one = parse_feed(week("wk-1", "Tue, 09 Sep 2026 10:00:00 GMT", "week one").as_bytes(), "https://s.test/rss").unwrap();
+    let one = parse_feed(
+        week("wk-1", "Tue, 09 Sep 2026 10:00:00 GMT", "week one").as_bytes(),
+        "https://s.test/rss",
+    )
+    .unwrap();
     ingest(&mut db, id, &one, &rules).unwrap();
     db.conn().execute("UPDATE news SET read = 1", []).unwrap();
-    let two = parse_feed(week("wk-2", "Tue, 16 Sep 2026 10:00:00 GMT", "week two").as_bytes(), "https://s.test/rss").unwrap();
+    let two = parse_feed(
+        week("wk-2", "Tue, 16 Sep 2026 10:00:00 GMT", "week two").as_bytes(),
+        "https://s.test/rss",
+    )
+    .unwrap();
     let r = ingest(&mut db, id, &two, &rules).unwrap();
     assert_eq!(r.inserted, 1, "week two is its own article");
     let old: String = db
         .conn()
-        .query_row("SELECT description FROM news WHERE guid = 'wk-1'", [], |r| r.get(0))
+        .query_row(
+            "SELECT description FROM news WHERE guid = 'wk-1'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(old, "week one", "and week one is left as it was");
 }
@@ -745,7 +763,10 @@ fn one_feed_failing_to_apply_does_not_lose_the_others() {
     let mut db = Db::open_in_memory().unwrap();
     for u in ["https://a.test/f", "https://b.test/f", "https://c.test/f"] {
         db.conn()
-            .execute("INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'f', ?1)", [u])
+            .execute(
+                "INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'f', ?1)",
+                [u],
+            )
             .unwrap();
     }
     // A filter that adds a label that no longer exists, matching everything.
@@ -756,10 +777,19 @@ fn one_feed_failing_to_apply_does_not_lose_the_others() {
         )
         .unwrap();
     let fetched = vec![
-        Fetched { feed: due(1, "https://a.test/f"), result: body(ATOM) },
+        Fetched {
+            feed: due(1, "https://a.test/f"),
+            result: body(ATOM),
+        },
         // Removed while its fetch was in flight.
-        Fetched { feed: due(77, "https://gone.test/f"), result: body(ATOM) },
-        Fetched { feed: due(3, "https://c.test/f"), result: body(ATOM_V2) },
+        Fetched {
+            feed: due(77, "https://gone.test/f"),
+            result: body(ATOM),
+        },
+        Fetched {
+            feed: due(3, "https://c.test/f"),
+            result: body(ATOM_V2),
+        },
     ];
     let s = apply_fetched(&mut db, fetched).unwrap();
     assert_eq!(s.new_articles, 5, "{s:?}");
@@ -778,13 +808,21 @@ fn a_feed_added_by_url_takes_its_own_title_but_a_chosen_name_stays() {
     apply_fetched(
         &mut db,
         vec![
-            Fetched { feed: due(1, "https://kn.test/atom"), result: body(ATOM) },
-            Fetched { feed: due(2, "https://kn2.test/atom"), result: body(ATOM) },
+            Fetched {
+                feed: due(1, "https://kn.test/atom"),
+                result: body(ATOM),
+            },
+            Fetched {
+                feed: due(2, "https://kn2.test/atom"),
+                result: body(ATOM),
+            },
         ],
     )
     .unwrap();
     let text = |id: i64| -> String {
-        db.conn().query_row("SELECT text FROM feeds WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+        db.conn()
+            .query_row("SELECT text FROM feeds WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap()
     };
     assert_eq!(text(1), "Kernel Notes");
     assert_eq!(text(2), "My name");
@@ -809,10 +847,24 @@ fn a_date_only_cutoff_is_honoured() {
 
 #[test]
 fn interval_codes_backoff_and_absurd_values() {
-    assert_eq!(schedule::interval_to_duration(2, Some("1")), Duration::hours(2), "QuiteRSS hours");
-    assert_eq!(schedule::interval_to_duration(30, Some("0")), Duration::minutes(30));
-    assert_eq!(schedule::interval_to_duration(90, Some("-1")), Duration::seconds(90));
-    assert_eq!(schedule::interval_to_duration(5, Some("-1")), Duration::minutes(1), "never under a minute");
+    assert_eq!(
+        schedule::interval_to_duration(2, Some("1")),
+        Duration::hours(2),
+        "QuiteRSS hours"
+    );
+    assert_eq!(
+        schedule::interval_to_duration(30, Some("0")),
+        Duration::minutes(30)
+    );
+    assert_eq!(
+        schedule::interval_to_duration(90, Some("-1")),
+        Duration::seconds(90)
+    );
+    assert_eq!(
+        schedule::interval_to_duration(5, Some("-1")),
+        Duration::minutes(1),
+        "never under a minute"
+    );
     // Backing off never polls more often than the feed's own interval.
     assert_eq!(schedule::backoff(Duration::days(7), 1), Duration::days(7));
     // Large numbers are clamped instead of panicking.
@@ -827,7 +879,10 @@ fn a_purged_article_does_not_come_back_as_new() {
     let parsed = parse_feed(ATOM.as_bytes(), "https://kn.test/atom").unwrap();
     ingest(&mut db, id, &parsed, &rules).unwrap();
     db.conn()
-        .execute("UPDATE news SET read = 1, deleted = 1, delete_date = '2020-01-01T00:00:00Z'", [])
+        .execute(
+            "UPDATE news SET read = 1, deleted = 1, delete_date = '2020-01-01T00:00:00Z'",
+            [],
+        )
         .unwrap();
     snaprss_core::cleanup::purge_deleted(&mut db, None).unwrap();
 
@@ -835,7 +890,11 @@ fn a_purged_article_does_not_come_back_as_new() {
     assert_eq!(r.inserted, 0, "still in the feed, already seen");
     let unread: i64 = db
         .conn()
-        .query_row("SELECT COUNT(*) FROM news WHERE read = 0 AND deleted = 0", [], |r| r.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM news WHERE read = 0 AND deleted = 0",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(unread, 0);
 }
@@ -845,7 +904,10 @@ fn a_feed_whose_write_fails_is_marked_failed_and_the_rest_are_written() {
     let mut db = Db::open_in_memory().unwrap();
     for u in ["https://a.test/f", "https://b.test/f"] {
         db.conn()
-            .execute("INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'f', ?1)", [u])
+            .execute(
+                "INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'f', ?1)",
+                [u],
+            )
             .unwrap();
     }
     // Any failure while writing feed 1.
@@ -858,8 +920,14 @@ fn a_feed_whose_write_fails_is_marked_failed_and_the_rest_are_written() {
     let s = apply_fetched(
         &mut db,
         vec![
-            Fetched { feed: due(1, "https://a.test/f"), result: body(ATOM) },
-            Fetched { feed: due(2, "https://b.test/f"), result: body(ATOM) },
+            Fetched {
+                feed: due(1, "https://a.test/f"),
+                result: body(ATOM),
+            },
+            Fetched {
+                feed: due(2, "https://b.test/f"),
+                result: body(ATOM),
+            },
         ],
     )
     .unwrap();
@@ -899,21 +967,42 @@ async fn a_small_gzip_that_unpacks_huge_is_refused_while_it_arrives() {
         ..FetchConfig::default()
     };
     let client = build_client(&cfg).unwrap();
-    let r = fetch(&client, &format!("{}/f", server.uri()), &Validators::default(), &cfg).await;
-    assert!(matches!(r, Err(snaprss_fetch::FetchError::TooLarge(_))), "{r:?}");
+    let r = fetch(
+        &client,
+        &format!("{}/f", server.uri()),
+        &Validators::default(),
+        &cfg,
+    )
+    .await;
+    assert!(
+        matches!(r, Err(snaprss_fetch::FetchError::TooLarge(_))),
+        "{r:?}"
+    );
 }
 
 #[test]
 fn a_charset_given_only_in_the_http_header_is_honoured() {
     let xml = "<rss version=\"2.0\"><channel><title>机核网</title><item><guid>1</guid><title>中文标题</title><link>https://g.test/1</link></item></channel></rss>";
     let (gbk, _, _) = encoding_rs::GBK.encode(xml);
-    let parsed = parse_feed_with(&gbk, "https://g.test/rss", Some("application/rss+xml; charset=gbk")).unwrap();
-    assert_eq!(parsed.entries[0].title.as_ref().unwrap().content, "中文标题");
+    let parsed = parse_feed_with(
+        &gbk,
+        "https://g.test/rss",
+        Some("application/rss+xml; charset=gbk"),
+    )
+    .unwrap();
+    assert_eq!(
+        parsed.entries[0].title.as_ref().unwrap().content,
+        "中文标题"
+    );
     // Declared in the document: left to the parser, as before.
     let declared = format!("<?xml version=\"1.0\" encoding=\"gbk\"?>{xml}");
     let (gbk2, _, _) = encoding_rs::GBK.encode(&declared);
-    let parsed = parse_feed_with(&gbk2, "https://g.test/rss", Some("text/xml; charset=utf-8")).unwrap();
-    assert_eq!(parsed.entries[0].title.as_ref().unwrap().content, "中文标题");
+    let parsed =
+        parse_feed_with(&gbk2, "https://g.test/rss", Some("text/xml; charset=utf-8")).unwrap();
+    assert_eq!(
+        parsed.entries[0].title.as_ref().unwrap().content,
+        "中文标题"
+    );
 }
 
 #[test]
@@ -940,26 +1029,63 @@ fn the_audio_enclosure_wins_over_a_thumbnail() {
         </item></channel></rss>"#;
     let (mut db, id) = db_with_feed("https://p.test/rss");
     let rules = IngestRules::load(&db, id).unwrap();
-    ingest(&mut db, id, &parse_feed(xml.as_bytes(), "https://p.test/rss").unwrap(), &rules).unwrap();
-    let url: String = db.conn().query_row("SELECT enclosure_url FROM news", [], |r| r.get(0)).unwrap();
+    ingest(
+        &mut db,
+        id,
+        &parse_feed(xml.as_bytes(), "https://p.test/rss").unwrap(),
+        &rules,
+    )
+    .unwrap();
+    let url: String = db
+        .conn()
+        .query_row("SELECT enclosure_url FROM news", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(url, "https://p.test/ep1.mp3");
 }
 
 #[test]
 fn chinese_feed_dates() {
     use snaprss_fetch::dates::parse;
-    let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+    let at = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .unwrap()
+            .with_timezone(&Utc)
+    };
     // CST in a Chinese feed is UTC+8, not US Central.
-    assert_eq!(parse("Thu, 24 Sep 2026 09:00:00 CST", true), Some(at("2026-09-24T01:00:00Z")));
-    assert_eq!(parse("Thu, 24 Sep 2026 09:00:00 CST", false), Some(at("2026-09-24T15:00:00Z")));
-    assert_eq!(parse("2024-01-15 10:30:00", true), Some(at("2024-01-15T02:30:00Z")));
-    assert_eq!(parse("2024/01/15 10:30:00", false), Some(at("2024-01-15T10:30:00Z")));
-    assert_eq!(parse("Mon, 15 Jan 2024 10:30:00 GMT+8", false), Some(at("2024-01-15T02:30:00Z")));
+    assert_eq!(
+        parse("Thu, 24 Sep 2026 09:00:00 CST", true),
+        Some(at("2026-09-24T01:00:00Z"))
+    );
+    assert_eq!(
+        parse("Thu, 24 Sep 2026 09:00:00 CST", false),
+        Some(at("2026-09-24T15:00:00Z"))
+    );
+    assert_eq!(
+        parse("2024-01-15 10:30:00", true),
+        Some(at("2024-01-15T02:30:00Z"))
+    );
+    assert_eq!(
+        parse("2024/01/15 10:30:00", false),
+        Some(at("2024-01-15T10:30:00Z"))
+    );
+    assert_eq!(
+        parse("Mon, 15 Jan 2024 10:30:00 GMT+8", false),
+        Some(at("2024-01-15T02:30:00Z"))
+    );
     assert_eq!(parse("2024-01-15", false), Some(at("2024-01-15T00:00:00Z")));
     // Still reads what feed-rs read.
-    assert_eq!(parse("Tue, 16 Sep 2026 10:00:00 GMT", false), Some(at("2026-09-16T10:00:00Z")));
-    assert_eq!(parse("2026-09-16T10:00:00+0200", false), Some(at("2026-09-16T08:00:00Z")));
-    assert_eq!(parse("Thurs, 13 Jul 2011 07:38:00 GMT", false), Some(at("2011-07-13T07:38:00Z")));
+    assert_eq!(
+        parse("Tue, 16 Sep 2026 10:00:00 GMT", false),
+        Some(at("2026-09-16T10:00:00Z"))
+    );
+    assert_eq!(
+        parse("2026-09-16T10:00:00+0200", false),
+        Some(at("2026-09-16T08:00:00Z"))
+    );
+    assert_eq!(
+        parse("Thurs, 13 Jul 2011 07:38:00 GMT", false),
+        Some(at("2011-07-13T07:38:00Z"))
+    );
 }
 
 #[test]
@@ -969,8 +1095,17 @@ fn a_date_in_the_future_is_taken_as_now() {
     </channel></rss>"#;
     let (mut db, id) = db_with_feed("https://x.test/rss");
     let rules = IngestRules::load(&db, id).unwrap();
-    ingest(&mut db, id, &parse_feed(xml.as_bytes(), "https://x.test/rss").unwrap(), &rules).unwrap();
-    let p: String = db.conn().query_row("SELECT published FROM news", [], |r| r.get(0)).unwrap();
+    ingest(
+        &mut db,
+        id,
+        &parse_feed(xml.as_bytes(), "https://x.test/rss").unwrap(),
+        &rules,
+    )
+    .unwrap();
+    let p: String = db
+        .conn()
+        .query_row("SELECT published FROM news", [], |r| r.get(0))
+        .unwrap();
     assert!(p.as_str() < "2030", "{p}");
 }
 
@@ -982,20 +1117,40 @@ fn titles_and_text_bodies_come_out_as_written() {
     </feed>"#;
     let (mut db, id) = db_with_feed("https://t.test/atom");
     let rules = IngestRules::load(&db, id).unwrap();
-    ingest(&mut db, id, &parse_feed(atom.as_bytes(), "https://t.test/atom").unwrap(), &rules).unwrap();
+    ingest(
+        &mut db,
+        id,
+        &parse_feed(atom.as_bytes(), "https://t.test/atom").unwrap(),
+        &rules,
+    )
+    .unwrap();
     let (title, content): (String, String) = db
         .conn()
-        .query_row("SELECT title, content FROM news", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row("SELECT title, content FROM news", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .unwrap();
     assert_eq!(title, "A bold move");
-    assert!(content.contains("&lt;section&gt;") && !content.contains("<div>"), "{content}");
+    assert!(
+        content.contains("&lt;section&gt;") && !content.contains("<div>"),
+        "{content}"
+    );
 
     let rss = r#"<rss version="2.0"><channel><title>r</title>
         <item><guid>1</guid><title>AT&amp;amp;T &amp;nbsp;news</title></item></channel></rss>"#;
     let (mut db, id) = db_with_feed("https://r.test/rss");
     let rules = IngestRules::load(&db, id).unwrap();
-    ingest(&mut db, id, &parse_feed(rss.as_bytes(), "https://r.test/rss").unwrap(), &rules).unwrap();
-    let title: String = db.conn().query_row("SELECT title FROM news", [], |r| r.get(0)).unwrap();
+    ingest(
+        &mut db,
+        id,
+        &parse_feed(rss.as_bytes(), "https://r.test/rss").unwrap(),
+        &rules,
+    )
+    .unwrap();
+    let title: String = db
+        .conn()
+        .query_row("SELECT title FROM news", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(title, "AT&T news");
 }
 
@@ -1005,7 +1160,10 @@ fn relative_links_resolve_against_where_the_feed_came_from() {
         <item><guid>1</guid><title>One</title><link>/posts/1</link></item></channel></rss>"#;
     let mut db = Db::open_in_memory().unwrap();
     db.conn()
-        .execute("INSERT INTO feeds(id, kind, text, xml_url) VALUES(1, 1, 'f', 'http://old.test/feed')", [])
+        .execute(
+            "INSERT INTO feeds(id, kind, text, xml_url) VALUES(1, 1, 'f', 'http://old.test/feed')",
+            [],
+        )
         .unwrap();
     apply_fetched(
         &mut db,
@@ -1020,7 +1178,10 @@ fn relative_links_resolve_against_where_the_feed_came_from() {
         }],
     )
     .unwrap();
-    let link: String = db.conn().query_row("SELECT link_href FROM news", [], |r| r.get(0)).unwrap();
+    let link: String = db
+        .conn()
+        .query_row("SELECT link_href FROM news", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(link, "https://new.test/posts/1");
 }
 
@@ -1030,12 +1191,24 @@ fn relative_links_resolve_against_where_the_feed_came_from() {
 
 fn poll(db: &mut Db, id: i64, xml: &str) -> snaprss_fetch::IngestReport {
     let rules = IngestRules::load(db, id).unwrap();
-    ingest(db, id, &parse_feed(xml.as_bytes(), "https://f.test/feed").unwrap(), &rules).unwrap()
+    ingest(
+        db,
+        id,
+        &parse_feed(xml.as_bytes(), "https://f.test/feed").unwrap(),
+        &rules,
+    )
+    .unwrap()
 }
 
 fn descriptions(db: &Db) -> Vec<String> {
-    let mut stmt = db.conn().prepare("SELECT IFNULL(description, '') FROM news ORDER BY id").unwrap();
-    stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    let mut stmt = db
+        .conn()
+        .prepare("SELECT IFNULL(description, '') FROM news ORDER BY id")
+        .unwrap();
+    stmt.query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
 }
 
 #[test]
@@ -1087,7 +1260,9 @@ fn items_dated_in_the_future_are_stored_once() {
     let (mut db, id) = db_with_feed("https://f.test/feed");
     poll(&mut db, id, xml);
     // The stored date is the time of the poll, which has moved on by the next.
-    db.conn().execute("UPDATE news SET published = '2026-01-01T00:00:00Z'", []).unwrap();
+    db.conn()
+        .execute("UPDATE news SET published = '2026-01-01T00:00:00Z'", [])
+        .unwrap();
     let again = poll(&mut db, id, xml);
     assert_eq!(rows(&db), 3, "{again:?}");
 }
@@ -1104,7 +1279,10 @@ fn a_purged_stub_is_never_rewritten() {
     let (mut db, id) = db_with_feed("https://f.test/feed");
     poll(&mut db, id, &xml("big body"));
     db.conn()
-        .execute("UPDATE news SET deleted = 1, delete_date = '2000-01-01T00:00:00Z'", [])
+        .execute(
+            "UPDATE news SET deleted = 1, delete_date = '2000-01-01T00:00:00Z'",
+            [],
+        )
         .unwrap();
     snaprss_core::cleanup::purge_deleted(&mut db, None).unwrap();
     for body in ["big body", "edited body"] {
@@ -1113,7 +1291,9 @@ fn a_purged_stub_is_never_rewritten() {
     }
     let (deleted, read, desc): (i64, i64, Option<String>) = db
         .conn()
-        .query_row("SELECT deleted, read, description FROM news", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_row("SELECT deleted, read, description FROM news", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .unwrap();
     assert_eq!((deleted, read, desc), (2, 1, None));
 }
@@ -1121,13 +1301,29 @@ fn a_purged_stub_is_never_rewritten() {
 #[test]
 fn hour_24_is_the_next_day_and_a_bare_date_is_read_in_the_feeds_zone() {
     use snaprss_fetch::dates::parse;
-    let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
-    assert_eq!(parse("Tue, 16 Sep 2026 24:30:00 GMT", false), Some(at("2026-09-17T00:30:00Z")));
-    assert_eq!(parse("Wed, 30 Sep 2026 24:00:00 +0200", false), Some(at("2026-09-30T22:00:00Z")));
-    assert_eq!(parse("2026-09-16 24:00:00", false), Some(at("2026-09-17T00:00:00Z")));
+    let at = |s: &str| {
+        chrono::DateTime::parse_from_rfc3339(s)
+            .unwrap()
+            .with_timezone(&Utc)
+    };
+    assert_eq!(
+        parse("Tue, 16 Sep 2026 24:30:00 GMT", false),
+        Some(at("2026-09-17T00:30:00Z"))
+    );
+    assert_eq!(
+        parse("Wed, 30 Sep 2026 24:00:00 +0200", false),
+        Some(at("2026-09-30T22:00:00Z"))
+    );
+    assert_eq!(
+        parse("2026-09-16 24:00:00", false),
+        Some(at("2026-09-17T00:00:00Z"))
+    );
     assert_eq!(parse("2026-09-16", true), Some(at("2026-09-15T16:00:00Z")));
     assert_eq!(parse("2026-09-16", false), Some(at("2026-09-16T00:00:00Z")));
-    assert_eq!(parse("Tue, 16 Sep 2026 10:24:00 GMT", false), Some(at("2026-09-16T10:24:00Z")));
+    assert_eq!(
+        parse("Tue, 16 Sep 2026 10:24:00 GMT", false),
+        Some(at("2026-09-16T10:24:00Z"))
+    );
 }
 
 #[test]
@@ -1138,7 +1334,9 @@ fn a_feed_id_reused_while_its_fetch_was_in_flight_gets_nothing() {
     let (mut db, x) = db_with_feed("https://same.test/x.xml");
     // Removed and another added while the fetch was out; SQLite hands out the
     // same id again.
-    db.conn().execute("DELETE FROM feeds WHERE id = ?1", [x]).unwrap();
+    db.conn()
+        .execute("DELETE FROM feeds WHERE id = ?1", [x])
+        .unwrap();
     db.conn()
         .execute("INSERT INTO feeds(kind, text, xml_url) VALUES (1, 'same.test', 'https://same.test/y.xml')", [])
         .unwrap();
@@ -1150,7 +1348,10 @@ fn a_feed_id_reused_while_its_fetch_was_in_flight_gets_nothing() {
             feed: due(x, "https://same.test/x.xml"),
             result: Ok(FetchOutcome::Body {
                 bytes: rss.as_bytes().to_vec(),
-                validators: Validators { etag: Some("\"x-etag\"".into()), last_modified: None },
+                validators: Validators {
+                    etag: Some("\"x-etag\"".into()),
+                    last_modified: None,
+                },
                 final_url: None,
                 content_type: None,
             }),
@@ -1159,7 +1360,11 @@ fn a_feed_id_reused_while_its_fetch_was_in_flight_gets_nothing() {
     .unwrap();
     let (text, etag): (String, Option<String>) = db
         .conn()
-        .query_row("SELECT text, http_etag FROM feeds WHERE id = ?1", [y], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(
+            "SELECT text, http_etag FROM feeds WHERE id = ?1",
+            [y],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .unwrap();
     assert_eq!((s.attempted, rows(&db)), (0, 0), "{s:?}");
     assert_eq!((text.as_str(), etag), ("same.test", None));
@@ -1179,7 +1384,11 @@ fn rss_authors_are_stored_by_name_not_as_the_word_author() {
     let parsed = feed_rs::parser::parse(RSS.as_bytes()).unwrap();
     ingest(&mut db, id, &parsed, &IngestRules::default()).unwrap();
     let author = |db: &Db, t: &str| -> Option<String> {
-        db.conn().query_row("SELECT author_name FROM news WHERE title = ?1", [t], |r| r.get(0)).unwrap()
+        db.conn()
+            .query_row("SELECT author_name FROM news WHERE title = ?1", [t], |r| {
+                r.get(0)
+            })
+            .unwrap()
     };
     assert_eq!(author(&db, "Plain").as_deref(), Some("Marko R"));
     assert_eq!(author(&db, "Spec").as_deref(), Some("Jo Bloggs"));
@@ -1189,7 +1398,12 @@ fn rss_authors_are_stored_by_name_not_as_the_word_author() {
 
     // One stored while the bug was there gets its name on the next update,
     // without counting as an edit.
-    db.conn().execute("UPDATE news SET author_name = 'author' WHERE title = 'Plain'", []).unwrap();
+    db.conn()
+        .execute(
+            "UPDATE news SET author_name = 'author' WHERE title = 'Plain'",
+            [],
+        )
+        .unwrap();
     let report = ingest(&mut db, id, &parsed, &IngestRules::default()).unwrap();
     assert_eq!(author(&db, "Plain").as_deref(), Some("Marko R"));
     assert_eq!((report.inserted, report.updated), (0, 0));

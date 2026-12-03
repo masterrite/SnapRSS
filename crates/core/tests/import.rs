@@ -458,7 +458,10 @@ fn an_imported_filter_actually_works() {
         author: Some("release-bot"),
         ..Default::default()
     });
-    assert!(miss.matched.is_empty(), "the bot is excluded by condition two");
+    assert!(
+        miss.matched.is_empty(),
+        "the bot is excluded by condition two"
+    );
 }
 
 #[test]
@@ -562,17 +565,36 @@ fn importing_the_same_file_twice_adds_nothing_the_second_time() {
     let mut db = Db::open_in_memory().unwrap();
     import_quiterss(&mut db, &fx.path).unwrap();
     let count = |db: &Db, t: &str| scalar::<i64>(db, &format!("SELECT COUNT(*) FROM {t}"));
-    let before: Vec<i64> = ["feeds", "news", "labels", "filters", "filter_actions", "passwords", "news_labels"]
-        .iter()
-        .map(|t| count(&db, t))
-        .collect();
+    let before: Vec<i64> = [
+        "feeds",
+        "news",
+        "labels",
+        "filters",
+        "filter_actions",
+        "passwords",
+        "news_labels",
+    ]
+    .iter()
+    .map(|t| count(&db, t))
+    .collect();
 
     let r = import_quiterss(&mut db, &fx.path).unwrap();
-    let after: Vec<i64> = ["feeds", "news", "labels", "filters", "filter_actions", "passwords", "news_labels"]
-        .iter()
-        .map(|t| count(&db, t))
-        .collect();
-    assert_eq!(before, after, "feeds, news, labels, filters, actions, passwords, label links");
+    let after: Vec<i64> = [
+        "feeds",
+        "news",
+        "labels",
+        "filters",
+        "filter_actions",
+        "passwords",
+        "news_labels",
+    ]
+    .iter()
+    .map(|t| count(&db, t))
+    .collect();
+    assert_eq!(
+        before, after,
+        "feeds, news, labels, filters, actions, passwords, label links"
+    );
     assert_eq!(r.duplicates, 4, "every feed reported as already subscribed");
 }
 
@@ -598,19 +620,34 @@ fn quiterss_encodings_are_converted_on_import() {
     let mut db = Db::open_in_memory().unwrap();
     import_quiterss(&mut db, &fx.path).unwrap();
 
-    assert_eq!(scalar::<i64>(&db, "SELECT enclosure_length FROM news WHERE title = 'Unread one'"), 12345);
-    assert_eq!(scalar::<i64>(&db, "SELECT read FROM news WHERE title = 'Read one'"), 1);
+    assert_eq!(
+        scalar::<i64>(
+            &db,
+            "SELECT enclosure_length FROM news WHERE title = 'Unread one'"
+        ),
+        12345
+    );
+    assert_eq!(
+        scalar::<i64>(&db, "SELECT read FROM news WHERE title = 'Read one'"),
+        1
+    );
     assert_eq!(
         scalar::<String>(&db, "SELECT published FROM news WHERE title = 'Read one'"),
         "2026-09-16T10:00:00Z",
         "dates carry a zone, as ingestion writes them"
     );
     assert_eq!(
-        scalar::<String>(&db, "SELECT update_interval_type FROM feeds WHERE text = 'Kernel Notes'"),
+        scalar::<String>(
+            &db,
+            "SELECT update_interval_type FROM feeds WHERE text = 'Kernel Notes'"
+        ),
         "hours"
     );
     assert_eq!(
-        scalar::<i64>(&db, "SELECT update_interval_enable FROM feeds WHERE text = 'Signal Path'"),
+        scalar::<i64>(
+            &db,
+            "SELECT update_interval_enable FROM feeds WHERE text = 'Signal Path'"
+        ),
         0
     );
     let read_later: i64 = scalar(&db, "SELECT id FROM labels WHERE name = 'Read later'");
@@ -650,9 +687,18 @@ fn databases_imported_by_earlier_versions_are_repaired_on_open() {
     }
     let db = Db::open(&path).unwrap();
     assert_eq!(scalar::<i64>(&db, "SELECT read FROM news"), 1);
-    assert_eq!(scalar::<String>(&db, "SELECT published FROM news"), "2026-01-02T03:04:05Z");
-    assert_eq!(scalar::<String>(&db, "SELECT update_interval_type FROM feeds"), "hours");
-    assert_eq!(scalar::<i64>(&db, "SELECT update_interval_enable FROM feeds"), 0);
+    assert_eq!(
+        scalar::<String>(&db, "SELECT published FROM news"),
+        "2026-01-02T03:04:05Z"
+    );
+    assert_eq!(
+        scalar::<String>(&db, "SELECT update_interval_type FROM feeds"),
+        "hours"
+    );
+    assert_eq!(
+        scalar::<i64>(&db, "SELECT update_interval_enable FROM feeds"),
+        0
+    );
 }
 
 #[test]
@@ -673,8 +719,14 @@ fn garbled_cached_articles_are_dropped_to_be_fetched_again() {
             .unwrap();
     }
     let db = Db::open(&path).unwrap();
-    assert_eq!(scalar::<Option<String>>(&db, "SELECT article_html FROM news WHERE title = 'bad'"), None);
-    assert!(scalar::<Option<String>>(&db, "SELECT article_html FROM news WHERE title = 'good'").is_some());
+    assert_eq!(
+        scalar::<Option<String>>(&db, "SELECT article_html FROM news WHERE title = 'bad'"),
+        None
+    );
+    assert!(
+        scalar::<Option<String>>(&db, "SELECT article_html FROM news WHERE title = 'good'")
+            .is_some()
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -684,7 +736,9 @@ fn garbled_cached_articles_are_dropped_to_be_fetched_again() {
 fn filter_feed_names(db: &Db, filter: &str) -> Vec<String> {
     let feeds: Option<String> = db
         .conn()
-        .query_row("SELECT feeds FROM filters WHERE name = ?1", [filter], |r| r.get(0))
+        .query_row("SELECT feeds FROM filters WHERE name = ?1", [filter], |r| {
+            r.get(0)
+        })
         .unwrap();
     let mut names: Vec<String> = snaprss_core::filters::parse_feed_list(feeds.as_deref())
         .unwrap()
@@ -720,7 +774,10 @@ fn a_filter_keeps_feeds_that_were_already_subscribed() {
     assert_eq!(report.duplicates, 1);
 
     // Old id 10 is the feed that was already here; it must stay in the list.
-    assert_eq!(filter_feed_names(&db, "Star releases"), ["Mine already", "Signal Path"]);
+    assert_eq!(
+        filter_feed_names(&db, "Star releases"),
+        ["Mine already", "Signal Path"]
+    );
     assert_eq!(filter_feed_names(&db, "Only existing"), ["Mine already"]);
     // Its articles are still not imported a second time.
     assert_eq!(
@@ -748,7 +805,9 @@ fn quiterss_success_status_is_not_a_failure() {
     for name in ["Kernel Notes", "Signal Path", "Orphan Feed"] {
         let status: Option<String> = db
             .conn()
-            .query_row("SELECT status FROM feeds WHERE text = ?1", [name], |r| r.get(0))
+            .query_row("SELECT status FROM feeds WHERE text = ?1", [name], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(status.as_deref(), Some(""), "{name}");
     }
@@ -781,7 +840,9 @@ fn success_status_copied_by_earlier_imports_is_repaired_on_open() {
     let db = Db::open(&path).unwrap();
     let status = |t: &str| -> Option<String> {
         db.conn()
-            .query_row("SELECT status FROM feeds WHERE text = ?1", [t], |r| r.get(0))
+            .query_row("SELECT status FROM feeds WHERE text = ?1", [t], |r| {
+                r.get(0)
+            })
             .unwrap()
     };
     assert_eq!(status("ok").as_deref(), Some(""));
@@ -791,7 +852,10 @@ fn success_status_copied_by_earlier_imports_is_repaired_on_open() {
     drop(db);
     // Opening again changes nothing.
     let db = Db::open(&path).unwrap();
-    assert_eq!(scalar::<i64>(&db, "SELECT COUNT(*) FROM feeds WHERE status = ''"), 2);
+    assert_eq!(
+        scalar::<i64>(&db, "SELECT COUNT(*) FROM feeds WHERE status = ''"),
+        2
+    );
 }
 
 /// QuiteRSS writes `received` and `deleteDate` with
@@ -812,7 +876,10 @@ fn local_quiterss_timestamps_are_stored_as_utc() {
     let fx = build_modern();
     Connection::open(&fx.path)
         .unwrap()
-        .execute("UPDATE news SET deleteDate = '2026-09-17T08:30:00' WHERE id = 104", [])
+        .execute(
+            "UPDATE news SET deleteDate = '2026-09-17T08:30:00' WHERE id = 104",
+            [],
+        )
         .unwrap();
     let mut db = Db::open_in_memory().unwrap();
     import_quiterss(&mut db, &fx.path).unwrap();
@@ -822,7 +889,10 @@ fn local_quiterss_timestamps_are_stored_as_utc() {
         local_to_utc("2026-09-16T10:05:00")
     );
     assert_eq!(
-        scalar::<String>(&db, "SELECT delete_date FROM news WHERE title = 'Deleted one'"),
+        scalar::<String>(
+            &db,
+            "SELECT delete_date FROM news WHERE title = 'Deleted one'"
+        ),
         local_to_utc("2026-09-17T08:30:00")
     );
     assert_eq!(
@@ -837,7 +907,10 @@ fn feed_urls_are_trimmed_when_stored_and_compared() {
     let fx = build_modern();
     Connection::open(&fx.path)
         .unwrap()
-        .execute("UPDATE feeds SET xmlUrl = ' https://sp.test/feed.xml ' WHERE id = 11", [])
+        .execute(
+            "UPDATE feeds SET xmlUrl = ' https://sp.test/feed.xml ' WHERE id = 11",
+            [],
+        )
         .unwrap();
     let mut db = Db::open_in_memory().unwrap();
     // Stored with a trailing space by an earlier import.
@@ -875,10 +948,18 @@ fn only_folders_in_a_loop_are_moved_to_the_root() {
         drop(c);
         let mut db = Db::open_in_memory().unwrap();
         import_quiterss(&mut db, &path).unwrap();
-        let mut roots: Vec<String> = db.children(None).unwrap().into_iter().filter_map(|n| n.text).collect();
+        let mut roots: Vec<String> = db
+            .children(None)
+            .unwrap()
+            .into_iter()
+            .filter_map(|n| n.text)
+            .collect();
         roots.sort();
         assert_eq!(roots, ["One", "Two"]);
-        let parent: String = scalar(&db, "SELECT p.text FROM feeds c JOIN feeds p ON p.id = c.parent_id WHERE c.text = 'C'");
+        let parent: String = scalar(
+            &db,
+            "SELECT p.text FROM feeds c JOIN feeds p ON p.id = c.parent_id WHERE c.text = 'C'",
+        );
         assert_eq!(parent, "One");
     }
 }

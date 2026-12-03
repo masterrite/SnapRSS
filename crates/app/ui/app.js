@@ -75,7 +75,20 @@ const state = {
 /// drops it. Everything that reaches for it has to cope with that — not
 /// coping is what threw "cannot read properties of undefined".
 function focusedItem() {
-  return state.items.find((x) => x.id === state.selected) || null;
+  return itemById(state.selected) || null;
+}
+
+/// The loaded article with this id. Indexed once per list rather than
+/// searched each time: redrawing a 5,000-article selection searched the
+/// whole list once per row. The list is only ever replaced, never edited in
+/// place, so a new array means a new index.
+let idIndex = null, idIndexOf = null;
+function itemById(id) {
+  if (idIndexOf !== state.items) {
+    idIndex = new Map(state.items.map((i) => [i.id, i]));
+    idIndexOf = state.items;
+  }
+  return idIndex.get(id);
 }
 
 /// What a toolbar action should act on: the selection if there is one, else
@@ -222,6 +235,15 @@ function paint(root) {
   });
 }
 
+/// `<option>`s for `values`, with `selected` chosen. `label` and `value`
+/// say how to show and identify each one.
+function optionsHtml(values, selected, label = (x) => x, value = (x) => x) {
+  return values.map((x) => {
+    const v = value(x);
+    return `<option value="${esc(v)}"${String(v) === String(selected) ? " selected" : ""}>${esc(label(x))}</option>`;
+  }).join("");
+}
+
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -261,7 +283,9 @@ function dayKey(iso) {
   return "Earlier";
 }
 
-const STAR_OUTLINE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M8 2.3l1.75 3.66 3.95.55-2.87 2.78.7 3.99L8 11.4l-3.53 1.88.7-3.99L2.3 6.51l3.95-.55z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+const CLOSE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+const STAR_SHAPE = "M8 2.3l1.75 3.66 3.95.55-2.87 2.78.7 3.99L8 11.4l-3.53 1.88.7-3.99L2.3 6.51l3.95-.55z";
+const STAR_OUTLINE = `<svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="${STAR_SHAPE}" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
 /// The toolbar star has to change shape as well as colour: a stroke-only
 /// glyph in a warm colour still reads as "not starred".
 function setStarButton(el, on) {
@@ -291,7 +315,7 @@ function setStarButton(el, on) {
 /// the same element keeps the click target in one place.
 const DOT = '<i></i>';
 
-const STAR_SOLID   = '<svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 2.3l1.75 3.66 3.95.55-2.87 2.78.7 3.99L8 11.4l-3.53 1.88.7-3.99L2.3 6.51l3.95-.55z" fill="currentColor"/></svg>';
+const STAR_SOLID   = `<svg width="14" height="14" viewBox="0 0 16 16"><path d="${STAR_SHAPE}" fill="currentColor"/></svg>`;
 
 // ------------------------------------------------------------------ feed tree
 async function loadTree() {
@@ -352,7 +376,7 @@ async function loadTree() {
 
 const ICON_INBOX = '<path d="M2 9.5h3l1 1.8h4l1-1.8h3M2.6 9.2l1.8-5.1a1 1 0 0 1 .95-.7h5.3a1 1 0 0 1 .95.7l1.8 5.1v2.9a1 1 0 0 1-1 1H3.6a1 1 0 0 1-1-1z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>';
 const ICON_DOT = '<circle cx="8" cy="8" r="3.4" fill="currentColor"/>';
-const ICON_STAR = '<path d="M8 2.3l1.75 3.66 3.95.55-2.87 2.78.7 3.99L8 11.4l-3.53 1.88.7-3.99L2.3 6.51l3.95-.55z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>';
+const ICON_STAR = `<path d="${STAR_SHAPE}" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>`;
 const ICON_TRASH = '<path d="M2.6 4.4h10.8M4 4.4l.7 8.1a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.7-8.1M6 4.4V3a.9.9 0 0 1 .9-.9h2.2a.9.9 0 0 1 .9.9v1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>';
 
 /// A feed's site icon, or a coloured letter when it has none.
@@ -470,7 +494,10 @@ function row(opts) {
   let icon;
   if (node) {
     icon = node.is_folder
-      ? `<span class="twisty toggle" data-toggle="${node.id}" role="button" aria-label="${node.expanded === false ? "Expand" : "Collapse"}" aria-expanded="${node.expanded !== false}"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 6.5L8 10.5l4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
+      ? `<span class="twisty toggle" data-toggle="${node.id}" role="button"
+              aria-label="${node.expanded === false ? "Expand" : "Collapse"}" aria-expanded="${node.expanded !== false}">
+           <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 6.5L8 10.5l4-4" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`
       : feedIcon(node.id, label, "");
   } else if (opts.swatch) {
     icon = `<span class="twisty dotwrap"><span class="swatch-dot" data-bg="${esc(opts.swatch)}"></span></span>`;
@@ -481,7 +508,9 @@ function row(opts) {
   }
 
   const tail = node?.broken
-    ? `<span class="warnicon" title="Last update failed"><svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M8 5.2v3.6M8 11.1v.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>`
+    ? `<span class="warnicon" title="Last update failed"><svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+         <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/>
+         <path d="M8 5.2v3.6M8 11.1v.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>`
     : `<span class="count">${count ? count : ""}</span>`;
 
   b.innerHTML = `${icon}<span class="label">${esc(label)}</span>${tail}`;
@@ -538,12 +567,15 @@ function makeDraggable(el, node) {
   el.draggable = true;
   el.dataset.folder = String(node.is_folder);
 
-  // Double-click opens the feed's properties, or renames a folder.
+  // Double-click opens the feed's properties. On a folder it renames it or
+  // folds it, as Settings → Reading says.
   el.ondblclick = (e) => {
     e.preventDefault();
     // Two quick clicks on the chevron are two toggles, not a rename.
     if (e.target.closest?.("[data-toggle]")) return;
-    if (node.is_folder) {
+    if (node.is_folder && (appSettings || SETTING_DEFAULTS)["feeds.folder_dblclick"] === "toggle") {
+      toggleFolder(node);
+    } else if (node.is_folder) {
       ask({ title: "Rename folder", placeholder: "Name", value: node.title })
         .then((name) => { if (name) invoke("rename_node", { id: node.id, name }).then(() => renamed(node.id, name)); });
     } else {
@@ -1068,7 +1100,7 @@ function redrawRows(ids) {
   for (const id of new Set(ids)) {
     if (id === null || id === undefined) continue;
     const node = rowNode(id);
-    const item = state.items.find((i) => i.id === id);
+    const item = itemById(id);
     if (!node || !item) continue;
     const t = document.createElement("template");
     t.innerHTML = rowHtml(item, paper);
@@ -1127,7 +1159,7 @@ function onListClick(e) {
   const open = e.target.closest("[data-open]");
   if (open) {
     e.stopPropagation();
-    const a = state.items.find((x) => x.id === Number(open.dataset.open));
+    const a = itemById(Number(open.dataset.open));
     if (a?.link) openUrl(a.link);
     return;
   }
@@ -1192,7 +1224,7 @@ function onListClick(e) {
 }
 
 async function toggleRowStar(id) {
-  const it = state.items.find((x) => x.id === id);
+  const it = itemById(id);
   if (!it) return;
   it.starred = !it.starred;
   await invoke("set_starred", { ids: [it.id], starred: it.starred });
@@ -1202,7 +1234,7 @@ async function toggleRowStar(id) {
 }
 
 async function toggleRowRead(id) {
-  const it = state.items.find((x) => x.id === id);
+  const it = itemById(id);
   if (!it) return;
   it.read = !it.read;
   await invoke("set_read", { ids: [it.id], read: it.read });
@@ -1215,7 +1247,7 @@ $("#list").onclick = onListClick;
 $("#list").ondblclick = (e) => {
   const n = e.target.closest(".item");
   if (!n) return;
-  const a = state.items.find((x) => x.id === Number(n.dataset.id));
+  const a = itemById(Number(n.dataset.id));
   if (a?.link) openUrl(a.link);
 };
 
@@ -1291,7 +1323,7 @@ async function openArticle(id, { keepSelection = false } = {}) {
     card?.scrollIntoView?.({ block: "nearest" });
   }
 
-  const it = state.items.find((i) => i.id === id);
+  const it = itemById(id);
   if (it && !it.read && settingOn("reading.mark_read_on_open")) {
     it.read = true;
     await invoke("set_read", { ids: [id], read: true });
@@ -1862,7 +1894,7 @@ document.addEventListener("contextmenu", async (e) => {
   const item = e.target.closest(".item");
   if (item) {
     const id = Number(item.dataset.id);
-    const art = state.items.find((i) => i.id === id);
+    const art = itemById(id);
     if (!art) return;
 
     // Right-clicking inside a multi-selection acts on all of it; right-clicking
@@ -1950,7 +1982,7 @@ document.addEventListener("contextmenu", async (e) => {
     const sel = String(window.getSelection() || "").trim();
     const link = e.target.closest("a[href]")?.href;
     const img = e.target.closest("img")?.src;
-    const art = state.items.find((i) => i.id === state.selected);
+    const art = itemById(state.selected);
 
     return showCtx(x, y, [
       ...(link ? [
@@ -2192,6 +2224,7 @@ const SETTING_DEFAULTS = {
   "reading.mark_read_on_open": "1",
   "reading.default_description_only": "0",
   "reading.enter_opens_browser": "1",
+  "feeds.folder_dblclick": "rename",
   "cleanup.delete_read": "0",
   "cleanup.max_age_days": "",
   "cleanup.max_to_keep": "",
@@ -2210,6 +2243,13 @@ const SETTING_DEFAULTS = {
 let sheetEl = null;
 
 function closeSheet() { sheetEl?.remove(); sheetEl = null; keyCapture = null; }
+
+/// A choice between a few values for a stored setting, saved with the rest
+/// of the sheet. `options` is [value, label] pairs.
+function segPick(key, current, options) {
+  return `<div class="seg" data-seg-setting="${key}">${options.map(([val, label]) =>
+    `<button data-v="${esc(val)}" aria-pressed="${val === current}">${esc(label)}</button>`).join("")}</div>`;
+}
 
 function sw(key, on) {
   return `<span class="sw" role="switch" tabindex="0" aria-checked="${!!on}" data-sw="${key}"><i></i></span>`;
@@ -2274,7 +2314,7 @@ async function openSettings(page = "general") {
       <div class="sheet-top">
         <span>Settings</span><span class="grow"></span>
         <button class="ibtn" data-close aria-label="Close">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          ${CLOSE_ICON}
         </button>
       </div>
       <div class="sheet-body">
@@ -2486,7 +2526,7 @@ async function settingsPage(k, v) {
         <label>Add</label>
         <select data-tbadd="${key}">
           <option value="">Choose a button…</option>
-          ${rest.map((x) => `<option value="${x}">${esc(COMMANDS[x].name)}</option>`).join("")}
+          ${optionsHtml(rest, null, (x) => COMMANDS[x].name)}
           <option value="sep">— separator —</option>
         </select>
         <button class="pill" data-tbreset="${key}">Reset</button>
@@ -2538,6 +2578,12 @@ async function settingsPage(k, v) {
   }
 
   if (k === "reading") return `
+    <div class="grp">FEEDS PANEL</div>
+    <div class="fld">
+      <label>Double-clicking a folder</label>
+      ${segPick("feeds.folder_dblclick", v["feeds.folder_dblclick"], [["rename", "Renames it"], ["toggle", "Opens or closes it"]])}
+    </div>
+
     <div class="grp">THE READING PANE</div>
     <div class="fld">
       <label>New feeds show the feed summary only</label>
@@ -2700,6 +2746,14 @@ function wireSheet(host, pending, render) {
     el.onclick = toggle;
     el.onkeydown = (e) => {
       if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggle(); }
+    };
+  });
+
+  host.querySelectorAll("[data-seg-setting]").forEach((seg) => {
+    seg.onclick = (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      pending[seg.dataset.segSetting] = b.dataset.v;
+      seg.querySelectorAll("button").forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
     };
   });
 
@@ -3111,17 +3165,17 @@ async function editFilter(existing, labels) {
             <option value=""${model.feeds === null ? " selected" : ""}>every feed</option>
             ${model.feeds !== null && !(model.feeds.length === 1 && feeds.some((f) => f.id === model.feeds[0]))
               ? `<option value="keep" selected>${model.feeds.length ? `${model.feeds.length} feeds` : "no feed"} (as set)</option>` : ""}
-            ${feeds.map((f) => `<option value="${f.id}"${model.feeds?.length === 1 && model.feeds[0] === f.id ? " selected" : ""}>${esc(f.title)}</option>`).join("")}
+            ${optionsHtml(feeds, model.feeds?.length === 1 ? model.feeds[0] : null, (f) => f.title, (f) => f.id)}
           </select>
         </div>
 
         ${model.mode === 0 ? "" : model.conditions.map((c, i) => `
           <div class="crow">
             <select data-cf="${i}">
-              ${v.fields.map((f) => `<option value="${f}"${c.field === f ? " selected" : ""}>${esc(FIELD_NAMES[f] || f)}</option>`).join("")}
+              ${optionsHtml(v.fields, c.field, (f) => FIELD_NAMES[f] || f)}
             </select>
             <select data-co="${i}">
-              ${opsFor(c.field).map((o) => `<option value="${o}"${c.op === o ? " selected" : ""}>${esc(OP_NAMES[o] || o)}</option>`).join("")}
+              ${optionsHtml(opsFor(c.field), c.op, (o) => OP_NAMES[o] || o)}
             </select>
             ${c.field === "status"
               ? `<select data-cv="${i}">${v.statuses.map((s) =>
@@ -3136,12 +3190,12 @@ async function editFilter(existing, labels) {
         ${model.actions.map((a, i) => `
           <div class="crow">
             <select data-af="${i}">
-              ${v.actions.map((x) => `<option value="${x}"${a.action === x ? " selected" : ""}>${esc(ACTION_NAMES[x] || x)}</option>`).join("")}
+              ${optionsHtml(v.actions, a.action, (x) => ACTION_NAMES[x] || x)}
             </select>
             ${a.action === "add_label"
               ? `<select data-av="${i}">
                    ${labels.length
-                     ? labels.map((l) => `<option value="${l.id}"${String(a.params) === String(l.id) ? " selected" : ""}>${esc(l.name)}</option>`).join("")
+                     ? optionsHtml(labels, a.params, (l) => l.name, (l) => l.id)
                      : '<option value="">no labels yet</option>'}
                  </select>`
               : a.action === "play_sound"
@@ -3368,7 +3422,7 @@ async function openFeedSettings(id) {
       <div class="sheet-top">
         <span>Feed properties</span><span class="grow"></span>
         <button class="ibtn" data-close aria-label="Close">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          ${CLOSE_ICON}
         </button>
       </div>
       <div class="sheet-page">
@@ -3760,7 +3814,8 @@ function fitToolbar(bar) {
     items[k].classList.add("ovf");
   }
   // A separator left with nothing after it before the » button goes too.
-  for (let el = more.previousElementSibling; el && (el.classList.contains("sep") || el.classList.contains("ovf") || el.hidden); el = el.previousElementSibling) {
+  const spare = (el) => el && (el.classList.contains("sep") || el.classList.contains("ovf") || el.hidden);
+  for (let el = more.previousElementSibling; spare(el); el = el.previousElementSibling) {
     if (el.classList.contains("sep")) el.classList.add("ovf");
   }
 }
@@ -4303,6 +4358,15 @@ listen("update-download", (e) => {
 
 // Live progress while feeds update.
 listen("tray-update", () => $("#btn-update").click());
+
+// "Mark all read" in the tray menu: the backend has marked them already.
+listen("tray-marked-read", async (e) => {
+  const ids = e.payload || [];
+  if (!ids.length) return;
+  pushUndo(`mark ${ids.length} read`, () => invoke("set_read", { ids, read: false }));
+  await loadList(); await loadTree(); await refreshStatus();
+  toast(`Marked ${ids.length} as read in all feeds`);
+});
 
 listen("update-progress", (e) => {
   const p = e.payload || {};

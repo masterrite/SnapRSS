@@ -52,7 +52,9 @@ fn int<I: rusqlite::RowIndex>(r: &rusqlite::Row<'_>, col: I) -> rusqlite::Result
         ValueRef::Null | ValueRef::Blob(_) => None,
         ValueRef::Integer(i) => Some(i),
         ValueRef::Real(f) => Some(f as i64),
-        ValueRef::Text(t) => std::str::from_utf8(t).ok().and_then(|t| t.trim().parse().ok()),
+        ValueRef::Text(t) => std::str::from_utf8(t)
+            .ok()
+            .and_then(|t| t.trim().parse().ok()),
     })
 }
 
@@ -186,11 +188,18 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
     // rather than a second copy of everything. Trimmed, because earlier
     // imports stored URLs as written, stray spaces included.
     let existing_urls: HashMap<String, i64> = {
-        let mut stmt = tx.prepare("SELECT xml_url, id FROM feeds WHERE kind = 1 AND xml_url IS NOT NULL")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?.trim().to_string(), r.get::<_, i64>(1)?)))?;
+        let mut stmt =
+            tx.prepare("SELECT xml_url, id FROM feeds WHERE kind = 1 AND xml_url IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?.trim().to_string(),
+                r.get::<_, i64>(1)?,
+            ))
+        })?;
         rows.collect::<Result<_, _>>()?
     };
-    let pre_max_id: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM feeds", [], |r| r.get(0))?;
+    let pre_max_id: i64 =
+        tx.query_row("SELECT COALESCE(MAX(id), 0) FROM feeds", [], |r| r.get(0))?;
     // Imported top-level items go after the existing ones, not interleaved.
     let root_offset: i64 = tx.query_row(
         "SELECT COALESCE(MAX(row_to_parent), -1) + 1 FROM feeds WHERE parent_id IS NULL",
@@ -246,7 +255,11 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
             let is_feed = xml_url.as_deref().is_some_and(|s| !s.is_empty());
             let kind = if is_feed { 1i64 } else { 0i64 };
 
-            if let Some(&existing) = xml_url.as_deref().and_then(|u| existing_urls.get(u)).filter(|_| is_feed) {
+            if let Some(&existing) = xml_url
+                .as_deref()
+                .and_then(|u| existing_urls.get(u))
+                .filter(|_| is_feed)
+            {
                 already_subscribed.insert(old_id, existing);
                 report.duplicates += 1;
                 continue;
@@ -269,7 +282,7 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
                 .map(|s| s.contains("images"))
                 .unwrap_or(true) as i64;
 
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO feeds (
                     kind, parent_id, row_to_parent, expanded,
                     text, title, description, xml_url, html_url, language, image, current_news,
@@ -295,77 +308,68 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
                     ?39, ?40, ?41, ?42,
                     ?43, ?44, ?45, ?46, ?47, ?48
                  )",
-                params![
-                    kind,
-                    int(r, "rowToParent")?.unwrap_or(0) + if old_parent == 0 { root_offset } else { 0 },
-                    int(r, "f_Expanded")?.unwrap_or(1),
-                    text(r, "text")?,
-                    text(r, "title")?,
-                    text(r, "description")?,
-                    xml_url,
-                    text(r, "htmlUrl")?,
-                    text(r, "language")?,
-                    blob(r, "image")?,
-                    int(r, "currentNews")?,
-                    // -1 is QuiteRSS for "use the global interval".
-                    int(r, "updateIntervalEnable")?.unwrap_or(0).max(0),
-                    int(r, "updateInterval")?,
-                    // QuiteRSS stores the unit as a code: -1 seconds, 0
-                    // minutes, 1 hours. Read as minutes, an hourly feed was
-                    // polled sixty times too often.
-                    text(r, "updateIntervalType")?.map(|t| match t.trim() {
-                        "-1" => "seconds".to_string(),
-                        "0" => "minutes".to_string(),
-                        "1" => "hours".to_string(),
-                        _ => t,
-                    }),
-                    int(r, "updateOnStartup")?.unwrap_or(1),
-                    int(r, "displayOnStartup")?.unwrap_or(0),
-                    int(r, "disableUpdate")?.unwrap_or(0),
-                    reading_mode,
-                    load_images,
-                    int(r, "displayEmbeddedImages")?
-                        .unwrap_or(1),
-                    int(r, "layoutDirection")?.unwrap_or(0),
-                    int(r, "markReadAfterSecondsEnable")?
-                        .unwrap_or(0),
-                    int(r, "markReadAfterSeconds")?,
-                    int(r, "markDisplayedOnSwitchingFeed")?
-                        .unwrap_or(0),
-                    text(r, "layout")?,
-                    text(r, "filter")?,
-                    int(r, "groupBy")?,
-                    text(r, "columns")?,
-                    text(r, "sort")?,
-                    int(r, "sortType")?,
-                    int(r, "maximumToKeep")?,
-                    int(r, "maximumToKeepEnable")?.unwrap_or(0),
-                    int(r, "maximumAgeOfNews")?,
-                    int(r, "maximumAgoOfNewEnable")?
-                        .unwrap_or(0),
-                    int(r, "deleteReadNews")?.unwrap_or(0),
-                    int(r, "neverDeleteUnreadNews")?
-                        .unwrap_or(1),
-                    int(r, "neverDeleteStarredNews")?
-                        .unwrap_or(1),
-                    int(r, "neverDeleteLabeledNews")?
-                        .unwrap_or(1),
-                    int(r, "duplicateNewsMode")?.unwrap_or(0),
-                    int(r, "addSingleNewsAnyDateOn")?
-                        .unwrap_or(1),
-                    int(r, "avoidedOldSingleNewsDateOn")?
-                        .unwrap_or(0),
-                    text(r, "avoidedOldSingleNewsDate")?,
-                    // QuiteRSS writes 0 for "updated fine"; SnapRSS writes
-                    // an empty status, and anything else shows as broken.
-                    text(r, "status")?.map(|s| if s.trim() == "0" { String::new() } else { s }),
-                    int(r, "authentication")?.unwrap_or(0),
-                    int(r, "showNotification")?.unwrap_or(0),
-                    text(r, "created")?,
-                    text(r, "updated")?,
-                    text(r, "lastDisplayed")?,
-                ],
-            )?;
+            )?
+            .execute(params![
+                kind,
+                int(r, "rowToParent")?.unwrap_or(0) + if old_parent == 0 { root_offset } else { 0 },
+                int(r, "f_Expanded")?.unwrap_or(1),
+                text(r, "text")?,
+                text(r, "title")?,
+                text(r, "description")?,
+                xml_url,
+                text(r, "htmlUrl")?,
+                text(r, "language")?,
+                blob(r, "image")?,
+                int(r, "currentNews")?,
+                // -1 is QuiteRSS for "use the global interval".
+                int(r, "updateIntervalEnable")?.unwrap_or(0).max(0),
+                int(r, "updateInterval")?,
+                // QuiteRSS stores the unit as a code: -1 seconds, 0
+                // minutes, 1 hours. Read as minutes, an hourly feed was
+                // polled sixty times too often.
+                text(r, "updateIntervalType")?.map(|t| match t.trim() {
+                    "-1" => "seconds".to_string(),
+                    "0" => "minutes".to_string(),
+                    "1" => "hours".to_string(),
+                    _ => t,
+                }),
+                int(r, "updateOnStartup")?.unwrap_or(1),
+                int(r, "displayOnStartup")?.unwrap_or(0),
+                int(r, "disableUpdate")?.unwrap_or(0),
+                reading_mode,
+                load_images,
+                int(r, "displayEmbeddedImages")?.unwrap_or(1),
+                int(r, "layoutDirection")?.unwrap_or(0),
+                int(r, "markReadAfterSecondsEnable")?.unwrap_or(0),
+                int(r, "markReadAfterSeconds")?,
+                int(r, "markDisplayedOnSwitchingFeed")?.unwrap_or(0),
+                text(r, "layout")?,
+                text(r, "filter")?,
+                int(r, "groupBy")?,
+                text(r, "columns")?,
+                text(r, "sort")?,
+                int(r, "sortType")?,
+                int(r, "maximumToKeep")?,
+                int(r, "maximumToKeepEnable")?.unwrap_or(0),
+                int(r, "maximumAgeOfNews")?,
+                int(r, "maximumAgoOfNewEnable")?.unwrap_or(0),
+                int(r, "deleteReadNews")?.unwrap_or(0),
+                int(r, "neverDeleteUnreadNews")?.unwrap_or(1),
+                int(r, "neverDeleteStarredNews")?.unwrap_or(1),
+                int(r, "neverDeleteLabeledNews")?.unwrap_or(1),
+                int(r, "duplicateNewsMode")?.unwrap_or(0),
+                int(r, "addSingleNewsAnyDateOn")?.unwrap_or(1),
+                int(r, "avoidedOldSingleNewsDateOn")?.unwrap_or(0),
+                text(r, "avoidedOldSingleNewsDate")?,
+                // QuiteRSS writes 0 for "updated fine"; SnapRSS writes
+                // an empty status, and anything else shows as broken.
+                text(r, "status")?.map(|s| if s.trim() == "0" { String::new() } else { s }),
+                int(r, "authentication")?.unwrap_or(0),
+                int(r, "showNotification")?.unwrap_or(0),
+                text(r, "created")?,
+                text(r, "updated")?,
+                text(r, "lastDisplayed")?,
+            ])?;
 
             let new_id = tx.last_insert_rowid();
             id_map.insert(old_id, new_id);
@@ -384,10 +388,8 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
     for (new_id, old_parent) in pending_parent {
         match id_map.get(&old_parent) {
             Some(&new_parent) => {
-                tx.execute(
-                    "UPDATE feeds SET parent_id = ?1 WHERE id = ?2",
-                    params![new_parent, new_id],
-                )?;
+                tx.prepare_cached("UPDATE feeds SET parent_id = ?1 WHERE id = ?2")?
+                    .execute(params![new_parent, new_id])?;
             }
             None => {
                 // Parent row is missing. Keep the node rather than dropping the
@@ -399,10 +401,10 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
                     [],
                     |r| r.get(0),
                 )?;
-                tx.execute(
+                tx.prepare_cached(
                     "UPDATE feeds SET parent_id = NULL, row_to_parent = ?1 WHERE id = ?2",
-                    params![next, new_id],
-                )?;
+                )?
+                .execute(params![next, new_id])?;
                 report.skipped.push(format!(
                     "feed {new_id}: parent {old_parent} missing, moved to root"
                 ));
@@ -433,7 +435,9 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
             }
             path.push(c);
             cur = tx
-                .query_row("SELECT parent_id FROM feeds WHERE id = ?1", [c], |r| r.get(0))
+                .query_row("SELECT parent_id FROM feeds WHERE id = ?1", [c], |r| {
+                    r.get(0)
+                })
                 .optional()?
                 .flatten();
         }
@@ -444,11 +448,11 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
             [],
             |r| r.get(0),
         )?;
-        tx.execute(
-            "UPDATE feeds SET parent_id = NULL, row_to_parent = ?1 WHERE id = ?2",
-            params![next, id],
-        )?;
-        report.skipped.push(format!("feed {id}: its folders form a loop, moved to root"));
+        tx.prepare_cached("UPDATE feeds SET parent_id = NULL, row_to_parent = ?1 WHERE id = ?2")?
+            .execute(params![next, id])?;
+        report
+            .skipped
+            .push(format!("feed {id}: its folders form a loop, moved to root"));
     }
 
     // An imported folder with the same name and place as one already here is
@@ -467,23 +471,25 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
             while let Some(r) = rows.next()? {
                 let name = text(r, 1)?.unwrap_or_default();
                 let same: Option<i64> = tx
-                    .query_row("SELECT id FROM labels WHERE name = ?1", [&name], |r| r.get(0))
+                    .query_row("SELECT id FROM labels WHERE name = ?1", [&name], |r| {
+                        r.get(0)
+                    })
                     .optional()?;
                 if let Some(existing) = same {
                     label_map.insert(r.get::<_, i64>(0)?, existing);
                     continue;
                 }
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT INTO labels (name, image, color_text, color_bg, num)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        name,
-                        blob(r, 2)?,
-                        text(r, 3)?,
-                        text(r, 4)?,
-                        int(r, 5)?.unwrap_or(0),
-                    ],
-                )?;
+                )?
+                .execute(params![
+                    name,
+                    blob(r, 2)?,
+                    text(r, 3)?,
+                    text(r, 4)?,
+                    int(r, 5)?.unwrap_or(0),
+                ])?;
                 label_map.insert(r.get::<_, i64>(0)?, tx.last_insert_rowid());
                 report.labels += 1;
             }
@@ -529,7 +535,7 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
                 .or(utc(text(r, "published")?))
                 .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
 
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO news (
                     feed_id, guid, guid_is_link, title, description, content,
                     published, modified, received,
@@ -545,36 +551,36 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
                     ?19, ?20, ?21,
                     ?22, ?23, ?24, ?25, ?26
                  )",
-                params![
-                    feed_id,
-                    text(r, "guid")?,
-                    guid_is_link,
-                    text(r, "title")?,
-                    text(r, "description")?,
-                    text(r, "content")?,
-                    utc(text(r, "published")?),
-                    utc(text(r, "modified")?),
-                    received,
-                    text(r, "author_name")?,
-                    text(r, "author_uri")?,
-                    text(r, "author_email")?,
-                    text(r, "category")?,
-                    text(r, "link_href")?,
-                    text(r, "link_alternate")?,
-                    text(r, "comments")?,
-                    text(r, "source")?,
-                    text(r, "rights")?,
-                    text(r, "enclosure_url")?,
-                    text(r, "enclosure_type")?,
-                    int(r, "enclosure_length")?,
-                    int(r, "new")?.unwrap_or(0),
-                    // QuiteRSS marks read articles 1 or 2; SnapRSS uses 1.
-                    int(r, "read")?.unwrap_or(0).clamp(0, 1),
-                    int(r, "starred")?.unwrap_or(0),
-                    int(r, "deleted")?.unwrap_or(0),
-                    local_as_utc(text(r, "deleteDate")?),
-                ],
-            )?;
+            )?
+            .execute(params![
+                feed_id,
+                text(r, "guid")?,
+                guid_is_link,
+                text(r, "title")?,
+                text(r, "description")?,
+                text(r, "content")?,
+                utc(text(r, "published")?),
+                utc(text(r, "modified")?),
+                received,
+                text(r, "author_name")?,
+                text(r, "author_uri")?,
+                text(r, "author_email")?,
+                text(r, "category")?,
+                text(r, "link_href")?,
+                text(r, "link_alternate")?,
+                text(r, "comments")?,
+                text(r, "source")?,
+                text(r, "rights")?,
+                text(r, "enclosure_url")?,
+                text(r, "enclosure_type")?,
+                int(r, "enclosure_length")?,
+                int(r, "new")?.unwrap_or(0),
+                // QuiteRSS marks read articles 1 or 2; SnapRSS uses 1.
+                int(r, "read")?.unwrap_or(0).clamp(0, 1),
+                int(r, "starred")?.unwrap_or(0),
+                int(r, "deleted")?.unwrap_or(0),
+                local_as_utc(text(r, "deleteDate")?),
+            ])?;
             let news_id = tx.last_insert_rowid();
             report.news += 1;
 
@@ -585,10 +591,10 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
                         continue;
                     };
                     if let Some(&label_id) = label_map.get(&old_label) {
-                        tx.execute(
+                        tx.prepare_cached(
                             "INSERT OR IGNORE INTO news_labels(news_id, label_id) VALUES(?1, ?2)",
-                            params![news_id, label_id],
-                        )?;
+                        )?
+                        .execute(params![news_id, label_id])?;
                         report.label_links += 1;
                     }
                 }
@@ -623,29 +629,33 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
                     let ids: Vec<i64> = s
                         .split([',', '\t'])
                         .filter_map(|p| p.trim().parse::<i64>().ok())
-                        .filter_map(|old| id_map.get(&old).or(already_subscribed.get(&old)).copied())
+                        .filter_map(|old| {
+                            id_map.get(&old).or(already_subscribed.get(&old)).copied()
+                        })
                         .collect();
                     crate::filters::format_feed_list(&ids)
                 });
                 let name = text(r, 1)?.unwrap_or_default();
                 let here: Option<i64> = tx
-                    .query_row("SELECT id FROM filters WHERE name = ?1", [&name], |r| r.get(0))
+                    .query_row("SELECT id FROM filters WHERE name = ?1", [&name], |r| {
+                        r.get(0)
+                    })
                     .optional()?;
                 if here.is_some() {
                     filters_already_here.insert(r.get::<_, i64>(0)?);
                     continue;
                 }
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT INTO filters (name, type, feeds, enable, num)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        name,
-                        int(r, 2)?.unwrap_or(0),
-                        feeds,
-                        int(r, 4)?.unwrap_or(1),
-                        int(r, 5)?.unwrap_or(0),
-                    ],
-                )?;
+                )?
+                .execute(params![
+                    name,
+                    int(r, 2)?.unwrap_or(0),
+                    feeds,
+                    int(r, 4)?.unwrap_or(1),
+                    int(r, 5)?.unwrap_or(0),
+                ])?;
                 filter_map.insert(r.get::<_, i64>(0)?, tx.last_insert_rowid());
                 report.filters += 1;
             }
@@ -659,20 +669,22 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
                 let old = r.get::<_, i64>(0)?;
                 let Some(&fid) = filter_map.get(&old) else {
                     if !filters_already_here.contains(&old) {
-                        report.skipped.push("filter condition with no filter".into());
+                        report
+                            .skipped
+                            .push("filter condition with no filter".into());
                     }
                     continue;
                 };
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT INTO filter_conditions (filter_id, field, condition, content)
                      VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        fid,
-                        text(r, 1)?.unwrap_or_default(),
-                        text(r, 2)?.unwrap_or_default(),
-                        text(r, 3)?,
-                    ],
-                )?;
+                )?
+                .execute(params![
+                    fid,
+                    text(r, 1)?.unwrap_or_default(),
+                    text(r, 2)?.unwrap_or_default(),
+                    text(r, 3)?,
+                ])?;
                 report.conditions += 1;
             }
         }
@@ -710,10 +722,10 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
                         }
                     }
                 }
-                tx.execute(
+                tx.prepare_cached(
                     "INSERT INTO filter_actions (filter_id, action, params) VALUES (?1, ?2, ?3)",
-                    params![fid, action, params_v],
-                )?;
+                )?
+                .execute(params![fid, action, params_v])?;
                 report.actions += 1;
             }
         }
@@ -724,16 +736,16 @@ pub fn import_quiterss(db: &mut Db, source: impl AsRef<Path>) -> Result<ImportRe
         let mut stmt = src.prepare("SELECT server, username, password FROM passwords")?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO passwords (server, username, password)
                  SELECT ?1, ?2, ?3
                  WHERE NOT EXISTS (SELECT 1 FROM passwords WHERE server = ?1 AND username IS ?2)",
-                params![
-                    text(r, 0)?.unwrap_or_default(),
-                    text(r, 1)?,
-                    text(r, 2)?,
-                ],
-            )?;
+            )?
+            .execute(params![
+                text(r, 0)?.unwrap_or_default(),
+                text(r, 1)?,
+                text(r, 2)?,
+            ])?;
             report.passwords += 1;
         }
     }
@@ -763,19 +775,20 @@ pub(crate) fn merge_duplicate_folders(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        let Some((new, old)) = pair else { return Ok(()) };
+        let Some((new, old)) = pair else {
+            return Ok(());
+        };
         let base: i64 = tx.query_row(
             "SELECT COALESCE(MAX(row_to_parent), -1) + 1 FROM feeds WHERE parent_id = ?1",
             [old],
             |r| r.get(0),
         )?;
-        tx.execute(
-            "UPDATE feeds SET parent_id = ?1, row_to_parent = row_to_parent + ?2 WHERE parent_id = ?3",
-            params![old, base, new],
+        tx.prepare_cached("UPDATE feeds SET parent_id = ?1, row_to_parent = row_to_parent + ?2 WHERE parent_id = ?3")?.execute(params![old, base, new],
         )?;
         // Now-empty imported folders that were children of the merged one
         // become candidates for the next round, so the id bound is kept:
         // they still count as new.
-        tx.execute("DELETE FROM feeds WHERE id = ?1", [new])?;
+        tx.prepare_cached("DELETE FROM feeds WHERE id = ?1")?
+            .execute([new])?;
     }
 }

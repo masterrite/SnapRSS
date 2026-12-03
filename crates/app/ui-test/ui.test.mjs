@@ -2824,6 +2824,61 @@ console.log("\nmark all read on the feeds toolbar");
   ok(JSON.stringify(marks(n)) === '["all"]', "it works with no feed selected");
 }
 
+console.log("\ntray mark all read");
+{
+  closeSheetIfOpen();
+  await window.eval('selectScope("feed:2", "Kernel Notes")');
+  let n = calls.length;
+  await fire("tray-marked-read", [10, 12, 13]);
+  await tick(60);
+  ok(calls.slice(n).some(([c]) => c === "news_list") && calls.slice(n).some(([c]) => c === "counts"),
+     "the window reloads after the tray marks everything read");
+  ok($("#toast").textContent.includes("Marked 3"), `and says so (${$("#toast").textContent})`);
+  n = calls.length;
+  doc.body.dispatchEvent(new window.KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+  await tick(60);
+  const undo = calls.slice(n).find(([c]) => c === "set_read");
+  ok(undo && JSON.stringify(undo[1]) === JSON.stringify({ ids: [10, 12, 13], read: false }), "and Ctrl+Z undoes it");
+}
+
+console.log("\nfolder double-click");
+{
+  closeSheetIfOpen();
+  const folder = () => doc.querySelector('#tree .node[data-id="1"]');
+  const dbl = () => folder().dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+  let n = calls.length;
+  dbl();
+  await tick(30);
+  ok(!!$(".modal-back") && /Rename/.test($(".modal-back").textContent) && !calls.slice(n).some(([c]) => c === "set_expanded"),
+     "by default, double-clicking a folder renames it");
+  $(".modal-back [data-cancel]").click();
+  await tick(20);
+
+  window.eval("openSettings()");
+  await tick(80);
+  doc.querySelector('.sheet [data-page="reading"]').click();
+  await tick(40);
+  const seg = doc.querySelector('[data-seg-setting="feeds.folder_dblclick"]');
+  ok(seg && seg.querySelector('[data-v="rename"]').getAttribute("aria-pressed") === "true",
+     "Settings → Reading shows the choice, set to rename");
+  seg.querySelector('[data-v="toggle"]').click();
+  n = calls.length;
+  doc.querySelector("[data-save]").click();
+  await tick(60);
+  const saved = calls.slice(n).find(([c]) => c === "set_settings");
+  ok(saved && saved[1].values["feeds.folder_dblclick"] === "toggle", "choosing open/close is saved");
+
+  const was = TREE.find((x) => x.id === 1).expanded !== false;
+  n = calls.length;
+  dbl();
+  await tick(60);
+  const set = calls.slice(n).find(([c]) => c === "set_expanded");
+  ok(set && set[1].expanded === !was && !$(".modal-back"), "then double-clicking a folder opens or closes it instead");
+  dbl();
+  await tick(60);
+  window.eval('applyTrayBehaviour({ "feeds.folder_dblclick": "rename" })');
+}
+
 console.log("\nno uncaught errors");
 ok(consoleErrors.length === 0, `console clean${consoleErrors.length ? ": " + consoleErrors.join(" | ") : ""}`);
 

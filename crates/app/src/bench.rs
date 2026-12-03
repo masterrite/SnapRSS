@@ -24,7 +24,8 @@ fn build(path: &str) {
     }
     let mut db = Db::open(path).unwrap();
     let tx = db.conn_mut().transaction().unwrap();
-    let body = "<p>".to_string() + &"Lorem ipsum dolor sit amet, 机核网 文章 正文。 ".repeat(25) + "</p>";
+    let body =
+        "<p>".to_string() + &"Lorem ipsum dolor sit amet, 机核网 文章 正文。 ".repeat(25) + "</p>";
     for f in 0..12 {
         tx.execute(
             "INSERT INTO feeds(id, kind, text, xml_url, row_to_parent) VALUES(?1, 0, ?2, '', ?3)",
@@ -53,10 +54,11 @@ fn build(path: &str) {
             let day = n / 10;
             let ts = format!(
                 "{}Z",
-                (chrono::NaiveDate::from_ymd_opt(2026, 9, 20).unwrap() - chrono::Duration::days(day))
-                    .and_hms_opt((n % 24) as u32, 0, 0)
-                    .unwrap()
-                    .format("%Y-%m-%dT%H:%M:%S")
+                (chrono::NaiveDate::from_ymd_opt(2026, 9, 20).unwrap()
+                    - chrono::Duration::days(day))
+                .and_hms_opt((n % 24) as u32, 0, 0)
+                .unwrap()
+                .format("%Y-%m-%dT%H:%M:%S")
             );
             ins.execute(rusqlite::params![
                 feed,
@@ -91,7 +93,9 @@ async fn time<T, F: std::future::Future<Output = T>>(label: &str, f: F) -> T {
 #[test]
 #[ignore]
 fn bench() {
-    let Ok(path) = std::env::var("SNAPRSS_BENCH_DB") else { return };
+    let Ok(path) = std::env::var("SNAPRSS_BENCH_DB") else {
+        return;
+    };
     let t = Instant::now();
     build(&path);
     println!("database ready in {:.1}s", t.elapsed().as_secs_f64());
@@ -111,49 +115,175 @@ fn bench() {
     tauri::async_runtime::block_on(async {
         time("feed_tree", commands::feed_tree(st())).await.unwrap();
         time("counts", commands::read_counts(&st())).await.unwrap();
-        for scope in ["unread", "all", "starred", "feed:7", "folder:10003", "label:1", "deleted"] {
-            time(&format!("news_list {scope}"), commands::news_list(st(), scope.into(), Some(500), None, Some(false), None, None))
-                .await
-                .unwrap();
+        for scope in [
+            "unread",
+            "all",
+            "starred",
+            "feed:7",
+            "folder:10003",
+            "label:1",
+            "deleted",
+        ] {
+            time(
+                &format!("news_list {scope}"),
+                commands::news_list(st(), scope.into(), Some(500), None, Some(false), None, None),
+            )
+            .await
+            .unwrap();
         }
-        time("news_list all (newspaper excerpts)", commands::news_list(st(), "all".into(), Some(500), None, Some(true), None, None))
-            .await
-            .unwrap();
-        time("news_list all, page at 200,000", commands::news_list(st(), "all".into(), Some(500), Some(200_000), Some(false), None, None))
-            .await
-            .unwrap();
-        time("news_list all, search \"feed 77\"", commands::news_list(st(), "all".into(), Some(500), None, Some(false), Some("feed 77".into()), None))
-            .await
-            .unwrap();
-        time("news_list all, search that matches nothing", commands::news_list(st(), "all".into(), Some(500), None, Some(false), Some("zzzqqq".into()), None))
-            .await
-            .unwrap();
-        time("news_list all, search новости (matches nothing)", commands::news_list(st(), "all".into(), Some(500), None, Some(false), Some("новости".into()), None))
-            .await
-            .unwrap();
-        time("news_list all, search 标题 (every article)", commands::news_list(st(), "all".into(), Some(500), None, Some(false), Some("标题".into()), None))
-            .await
-            .unwrap();
-        time("news_list all, sorted by title", commands::news_list(st(), "all".into(), Some(500), None, Some(false), None, Some("title".into())))
-            .await
-            .unwrap();
-        time("news_list feed:7, sorted by title", commands::news_list(st(), "feed:7".into(), Some(500), None, Some(false), None, Some("title".into())))
-            .await
-            .unwrap();
+        time(
+            "news_list all (newspaper excerpts)",
+            commands::news_list(st(), "all".into(), Some(500), None, Some(true), None, None),
+        )
+        .await
+        .unwrap();
+        time(
+            "news_list all, page at 200,000",
+            commands::news_list(
+                st(),
+                "all".into(),
+                Some(500),
+                Some(200_000),
+                Some(false),
+                None,
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        time(
+            "news_list all, search \"feed 77\"",
+            commands::news_list(
+                st(),
+                "all".into(),
+                Some(500),
+                None,
+                Some(false),
+                Some("feed 77".into()),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        time(
+            "news_list all, search that matches nothing",
+            commands::news_list(
+                st(),
+                "all".into(),
+                Some(500),
+                None,
+                Some(false),
+                Some("zzzqqq".into()),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        time(
+            "news_list all, search новости (matches nothing)",
+            commands::news_list(
+                st(),
+                "all".into(),
+                Some(500),
+                None,
+                Some(false),
+                Some("новости".into()),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        time(
+            "news_list all, search 标题 (every article)",
+            commands::news_list(
+                st(),
+                "all".into(),
+                Some(500),
+                None,
+                Some(false),
+                Some("标题".into()),
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+        time(
+            "news_list all, sorted by title",
+            commands::news_list(
+                st(),
+                "all".into(),
+                Some(500),
+                None,
+                Some(false),
+                None,
+                Some("title".into()),
+            ),
+        )
+        .await
+        .unwrap();
+        time(
+            "news_list feed:7, sorted by title",
+            commands::news_list(
+                st(),
+                "feed:7".into(),
+                Some(500),
+                None,
+                Some(false),
+                None,
+                Some("title".into()),
+            ),
+        )
+        .await
+        .unwrap();
         let first: i64 = {
             let handle = st().db.clone();
             let db = handle.lock().await;
-            db.conn().query_row("SELECT id FROM news WHERE article_html IS NOT NULL LIMIT 1", [], |r| r.get(0)).unwrap()
+            db.conn()
+                .query_row(
+                    "SELECT id FROM news WHERE article_html IS NOT NULL LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
         };
-        time("set_read one", commands::set_read(st(), vec![first], true)).await.unwrap();
-        time("set_starred one", commands::set_starred(st(), vec![first], true)).await.unwrap();
-        time("set_deleted one", commands::set_deleted(st(), vec![first], true)).await.unwrap();
-        time("set_deleted restore", commands::set_deleted(st(), vec![first], false)).await.unwrap();
+        time("set_read one", commands::set_read(st(), vec![first], true))
+            .await
+            .unwrap();
+        time(
+            "set_starred one",
+            commands::set_starred(st(), vec![first], true),
+        )
+        .await
+        .unwrap();
+        time(
+            "set_deleted one",
+            commands::set_deleted(st(), vec![first], true),
+        )
+        .await
+        .unwrap();
+        time(
+            "set_deleted restore",
+            commands::set_deleted(st(), vec![first], false),
+        )
+        .await
+        .unwrap();
         time("labels", commands::labels(st())).await.unwrap();
-        time("mark_scope_read feed:9", commands::mark_scope_read(st(), "feed:9".into())).await.unwrap();
-        time("mark_scope_read unread (everything)", commands::mark_scope_read(st(), "unread".into())).await.unwrap();
+        time(
+            "mark_scope_read feed:9",
+            commands::mark_scope_read(st(), "feed:9".into()),
+        )
+        .await
+        .unwrap();
+        time(
+            "mark_scope_read unread (everything)",
+            commands::mark_scope_read(st(), "unread".into()),
+        )
+        .await
+        .unwrap();
         time("db_stats", commands::db_stats(st())).await.unwrap();
-        time("run_cleanup (no rules)", commands::run_cleanup(st(), None)).await.unwrap();
+        time("run_cleanup (no rules)", commands::run_cleanup(st(), None))
+            .await
+            .unwrap();
 
         // A poll: every feed answers with its 50 newest items, 5 of them new.
         let fetched: Vec<snaprss_fetch::Fetched> = (1..=FEEDS)

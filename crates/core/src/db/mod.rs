@@ -43,7 +43,8 @@ impl Db {
         conn.create_scalar_function(
             "snap_lower",
             1,
-            rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+            rusqlite::functions::FunctionFlags::SQLITE_UTF8
+                | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
             |ctx| Ok(ctx.get::<Option<String>>(0)?.map(|s| s.to_lowercase())),
         )?;
         conn.execute_batch(SCHEMA)?;
@@ -64,10 +65,17 @@ impl Db {
         // Every RSS <author> was stored as the word "author". Cleared once;
         // articles still in their feed get the real name on the next update.
         let author_done = conn
-            .query_row("SELECT 1 FROM settings WHERE key = 'repair.rss_author'", [], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM settings WHERE key = 'repair.rss_author'",
+                [],
+                |_| Ok(()),
+            )
             .is_ok();
         if !author_done {
-            conn.execute("UPDATE news SET author_name = NULL WHERE author_name = 'author'", [])?;
+            conn.execute(
+                "UPDATE news SET author_name = NULL WHERE author_name = 'author'",
+                [],
+            )?;
             conn.execute(
                 "INSERT INTO settings(key, value) VALUES('repair.rss_author', '1')
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -75,7 +83,11 @@ impl Db {
             )?;
         }
         let webtoon_done = conn
-            .query_row("SELECT 1 FROM settings WHERE key = 'repair.webtoon_extract'", [], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM settings WHERE key = 'repair.webtoon_extract'",
+                [],
+                |_| Ok(()),
+            )
             .is_ok();
         if !webtoon_done {
             conn.execute(
@@ -206,7 +218,9 @@ impl Db {
             return Ok(());
         }
         let mut feeds = std::collections::BTreeSet::new();
-        let mut stmt = self.conn.prepare_cached("SELECT feed_id FROM news WHERE id = ?1")?;
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT feed_id FROM news WHERE id = ?1")?;
         for id in news_ids {
             if let Some(f) = stmt.query_row([id], |r| r.get::<_, i64>(0)).optional()? {
                 feeds.insert(f);
@@ -302,7 +316,12 @@ pub(crate) fn repair_imported_values(conn: &Connection) -> Result<(), rusqlite::
     )
 }
 
-fn add_column_if_missing(conn: &Connection, table: &str, column: &str, ty: &str) -> Result<(), DbError> {
+fn add_column_if_missing(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    ty: &str,
+) -> Result<(), DbError> {
     let exists = conn
         .prepare(&format!("PRAGMA table_info({table})"))?
         .query_map([], |r| r.get::<_, String>(1))?

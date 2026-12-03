@@ -30,7 +30,10 @@ fn rfc2822(s: &str) -> Option<DateTime<Utc>> {
     let f = fixes(&F, || {
         vec![
             Fix(Regex::new("(UTC|-0000$)").unwrap(), "+0000"),
-            Fix(Regex::new("(Sun|Mon|Tue|Wed|Thu|Fri|Sat)[a-z]*, ").unwrap(), ""),
+            Fix(
+                Regex::new("(Sun|Mon|Tue|Wed|Thu|Fri|Sat)[a-z]*, ").unwrap(),
+                "",
+            ),
             Fix(
                 Regex::new("(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*").unwrap(),
                 "$1",
@@ -38,15 +41,18 @@ fn rfc2822(s: &str) -> Option<DateTime<Utc>> {
             Fix(Regex::new(" ([0-9]):").unwrap(), " 0${1}:"),
         ]
     });
-    DateTime::parse_from_rfc2822(&apply(s, f)).ok().map(|d| d.with_timezone(&Utc))
+    DateTime::parse_from_rfc2822(&apply(s, f))
+        .ok()
+        .map(|d| d.with_timezone(&Utc))
 }
 
 fn rfc3339(s: &str) -> Option<DateTime<Utc>> {
     static F: OnceLock<Vec<Fix>> = OnceLock::new();
     let f = fixes(&F, || {
-        vec![
-            Fix(Regex::new(r"(\+|-)(\d{2})(\d{2})$").unwrap(), "${1}${2}:${3}"),
-        ]
+        vec![Fix(
+            Regex::new(r"(\+|-)(\d{2})(\d{2})$").unwrap(),
+            "${1}${2}:${3}",
+        )]
     });
     let s = apply(s, f);
     DateTime::parse_from_rfc3339(&s)
@@ -80,13 +86,19 @@ fn naive(s: &str, zone: FixedOffset) -> Option<DateTime<Utc>> {
         "%Y/%m/%d %H:%M",
     ] {
         if let Ok(n) = NaiveDateTime::parse_from_str(s, fmt) {
-            return zone.from_local_datetime(&n).single().map(|d| d.with_timezone(&Utc));
+            return zone
+                .from_local_datetime(&n)
+                .single()
+                .map(|d| d.with_timezone(&Utc));
         }
     }
     for fmt in ["%Y-%m-%d", "%Y/%m/%d"] {
         if let Ok(d) = NaiveDate::parse_from_str(s, fmt) {
             let n = d.and_hms_opt(0, 0, 0)?;
-            return zone.from_local_datetime(&n).single().map(|d| d.with_timezone(&Utc));
+            return zone
+                .from_local_datetime(&n)
+                .single()
+                .map(|d| d.with_timezone(&Utc));
         }
     }
     None
@@ -96,7 +108,9 @@ fn naive(s: &str, zone: FixedOffset) -> Option<DateTime<Utc>> {
 /// decides what "CST" and a date with no zone mean.
 pub fn parse(original: &str, chinese: bool) -> Option<DateTime<Utc>> {
     static GMT: OnceLock<Regex> = OnceLock::new();
-    let gmt = GMT.get_or_init(|| Regex::new(r"(?i)\b(?:GMT|UTC)\s*([+-])(\d{1,2})(?::?(\d{2}))?\s*$").unwrap());
+    let gmt = GMT.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:GMT|UTC)\s*([+-])(\d{1,2})(?::?(\d{2}))?\s*$").unwrap()
+    });
     let mut s = original.trim().to_string();
     // "GMT+8", "UTC+08:00" -> "+0800"
     if let Some(c) = gmt.captures(&s) {
@@ -132,7 +146,13 @@ pub fn parse(original: &str, chinese: bool) -> Option<DateTime<Utc>> {
         .or_else(|| rfc2822(&s))
         .or_else(|| rfc1123(&s))
         .or_else(|| naive(&s, zone))
-        .map(|d| if next_day { d + chrono::Duration::days(1) } else { d })
+        .map(|d| {
+            if next_day {
+                d + chrono::Duration::days(1)
+            } else {
+                d
+            }
+        })
 }
 
 /// Whether a feed is Chinese: its declared language, or failing that, its
@@ -140,9 +160,15 @@ pub fn parse(original: &str, chinese: bool) -> Option<DateTime<Utc>> {
 pub fn looks_chinese(xml: &str) -> bool {
     let head: String = xml.chars().take(64 * 1024).collect();
     let lower = head.to_ascii_lowercase();
-    if lower.contains("<language>zh") || lower.contains("xml:lang=\"zh") || lower.contains("xml:lang='zh") {
+    if lower.contains("<language>zh")
+        || lower.contains("xml:lang=\"zh")
+        || lower.contains("xml:lang='zh")
+    {
         return true;
     }
-    let han = head.chars().filter(|&c| ('\u{4e00}'..='\u{9fff}').contains(&c)).count();
+    let han = head
+        .chars()
+        .filter(|&c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+        .count();
     han > 50
 }

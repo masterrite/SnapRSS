@@ -1,7 +1,7 @@
 //! Feeds that need a user name and password.
 
 use snaprss_core::Db;
-use snaprss_fetch::{all_feeds, build_client, fetch_all, apply_fetched, FetchConfig};
+use snaprss_fetch::{all_feeds, apply_fetched, build_client, fetch_all, FetchConfig};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -48,11 +48,20 @@ async fn a_quiterss_password_is_sent_as_basic_auth() {
     let cfg = FetchConfig::default();
     let client = build_client(&cfg).unwrap();
     let feeds = all_feeds(&db).unwrap();
-    assert_eq!(feeds[0].credentials.as_ref().map(|c| c.user.as_str()), Some("user"));
-    assert!(!format!("{:?}", feeds[0]).contains("s3cret"), "the password never appears in logs");
+    assert_eq!(
+        feeds[0].credentials.as_ref().map(|c| c.user.as_str()),
+        Some("user")
+    );
+    assert!(
+        !format!("{:?}", feeds[0]).contains("s3cret"),
+        "the password never appears in logs"
+    );
     let fetched = fetch_all(&client, &cfg, feeds, 1, |_| {}).await;
     apply_fetched(&mut db, fetched).unwrap();
-    let n: i64 = db.conn().query_row("SELECT COUNT(*) FROM news", [], |r| r.get(0)).unwrap();
+    let n: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM news", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(n, 1, "signed in, the article arrives");
 }
 
@@ -71,7 +80,10 @@ async fn without_a_password_the_error_says_what_is_needed() {
     assert!(feeds[0].credentials.is_none());
     let fetched = fetch_all(&client, &cfg, feeds, 1, |_| {}).await;
     apply_fetched(&mut db, fetched).unwrap();
-    let status: String = db.conn().query_row("SELECT status FROM feeds WHERE id = 1", [], |r| r.get(0)).unwrap();
+    let status: String = db
+        .conn()
+        .query_row("SELECT status FROM feeds WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
     assert!(status.contains("user name and password"), "{status}");
 }
 
@@ -81,15 +93,31 @@ fn sign_in_is_saved_the_way_quiterss_reads_it() {
     db.set_feed_credentials(1, "ann", "pässword").unwrap();
     let (server, user, pass): (String, String, String) = db
         .conn()
-        .query_row("SELECT server, username, password FROM passwords", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_row(
+            "SELECT server, username, password FROM passwords",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .unwrap();
-    assert_eq!((server.as_str(), user.as_str()), ("members.example.com", "ann"));
-    assert_eq!(pass, "cMOkc3N3b3Jk", "base64 of the UTF-8 bytes, as QuiteRSS writes it");
-    assert_eq!(db.feed_credentials(1).unwrap().unwrap().password, "pässword");
+    assert_eq!(
+        (server.as_str(), user.as_str()),
+        ("members.example.com", "ann")
+    );
+    assert_eq!(
+        pass, "cMOkc3N3b3Jk",
+        "base64 of the UTF-8 bytes, as QuiteRSS writes it"
+    );
+    assert_eq!(
+        db.feed_credentials(1).unwrap().unwrap().password,
+        "pässword"
+    );
 
     // Changing it updates the one row.
     db.set_feed_credentials(1, "ann", "new").unwrap();
-    let rows: i64 = db.conn().query_row("SELECT COUNT(*) FROM passwords", [], |r| r.get(0)).unwrap();
+    let rows: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM passwords", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(rows, 1);
 
     // A second feed on the same host keeps the row alive when the first signs out.
@@ -98,9 +126,16 @@ fn sign_in_is_saved_the_way_quiterss_reads_it() {
         .unwrap();
     db.set_feed_credentials(1, "", "").unwrap();
     assert!(db.feed_credentials(1).unwrap().is_none(), "signed out");
-    assert_eq!(db.feed_credentials(2).unwrap().unwrap().user, "ann", "the other feed still signs in");
+    assert_eq!(
+        db.feed_credentials(2).unwrap().unwrap().user,
+        "ann",
+        "the other feed still signs in"
+    );
     db.set_feed_credentials(2, "", "").unwrap();
-    let rows: i64 = db.conn().query_row("SELECT COUNT(*) FROM passwords", [], |r| r.get(0)).unwrap();
+    let rows: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM passwords", [], |r| r.get(0))
+        .unwrap();
     assert_eq!(rows, 0, "the last one out removes the saved password");
 }
 
@@ -144,10 +179,17 @@ fn filter_sounds_and_notices_reach_the_app() {
         }],
     )
     .unwrap();
-    assert_eq!(s.sounds, vec!["C:\\ding.wav".to_string()], "one sound for the batch");
+    assert_eq!(
+        s.sounds,
+        vec!["C:\\ding.wav".to_string()],
+        "one sound for the batch"
+    );
     assert_eq!(
         s.notices,
-        vec![("Deals".to_string(), "Big sale today".to_string()), ("Deals".to_string(), "Another sale".to_string())]
+        vec![
+            ("Deals".to_string(), "Big sale today".to_string()),
+            ("Deals".to_string(), "Another sale".to_string())
+        ]
     );
 }
 
@@ -180,17 +222,32 @@ async fn a_password_survives_a_redirect_to_another_port_on_the_same_host() {
         .respond_with(ResponseTemplate::new(200).set_body_string(RSS))
         .mount(&target)
         .await;
-    Mock::given(method("GET")).respond_with(ResponseTemplate::new(401)).mount(&target).await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&target)
+        .await;
     let origin = MockServer::start().await;
     Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(301).insert_header("location", format!("{}/feed", target.uri())))
+        .respond_with(
+            ResponseTemplate::new(301).insert_header("location", format!("{}/feed", target.uri())),
+        )
         .mount(&origin)
         .await;
 
     let cfg = FetchConfig::default();
     let client = build_client(&cfg).unwrap();
-    let creds = Credentials { user: "user".into(), password: "pass".into() };
-    let r = fetch_as(&client, &format!("{}/feed", origin.uri()), &Validators::default(), &cfg, Some(&creds)).await;
+    let creds = Credentials {
+        user: "user".into(),
+        password: "pass".into(),
+    };
+    let r = fetch_as(
+        &client,
+        &format!("{}/feed", origin.uri()),
+        &Validators::default(),
+        &cfg,
+        Some(&creds),
+    )
+    .await;
     assert!(r.is_ok(), "{r:?}");
 }
 
@@ -201,23 +258,45 @@ async fn a_password_is_never_sent_to_the_host_a_redirect_leads_to() {
     use snaprss_fetch::{fetch_as, FetchError, Validators};
 
     let target = MockServer::start().await;
-    Mock::given(method("GET")).respond_with(ResponseTemplate::new(401)).mount(&target).await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&target)
+        .await;
     let origin = MockServer::start().await;
     // 127.0.0.1 and localhost are one machine but two servers as far as a
     // saved password is concerned.
     let elsewhere = target.uri().replace("127.0.0.1", "localhost");
     assert_ne!(elsewhere, target.uri());
     Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(301).insert_header("location", format!("{elsewhere}/feed")))
+        .respond_with(
+            ResponseTemplate::new(301).insert_header("location", format!("{elsewhere}/feed")),
+        )
         .mount(&origin)
         .await;
 
     let cfg = FetchConfig::default();
     let client = build_client(&cfg).unwrap();
-    let creds = Credentials { user: "user".into(), password: "pass".into() };
-    let r = fetch_as(&client, &format!("{}/feed", origin.uri()), &Validators::default(), &cfg, Some(&creds)).await;
-    assert!(matches!(r, Err(FetchError::Status { status: 401 })), "{r:?}");
+    let creds = Credentials {
+        user: "user".into(),
+        password: "pass".into(),
+    };
+    let r = fetch_as(
+        &client,
+        &format!("{}/feed", origin.uri()),
+        &Validators::default(),
+        &cfg,
+        Some(&creds),
+    )
+    .await;
+    assert!(
+        matches!(r, Err(FetchError::Status { status: 401 })),
+        "{r:?}"
+    );
     let seen = target.received_requests().await.unwrap();
     assert!(!seen.is_empty());
-    assert!(seen.iter().all(|r| !r.headers.contains_key("authorization")), "{seen:?}");
+    assert!(
+        seen.iter()
+            .all(|r| !r.headers.contains_key("authorization")),
+        "{seen:?}"
+    );
 }

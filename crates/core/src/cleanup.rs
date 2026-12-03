@@ -165,7 +165,11 @@ pub fn global_retention(db: &Db) -> Result<Retention, DbError> {
             .ok()
             .filter(|v| !v.trim().is_empty())
     };
-    let num = |key: &str| get(key).and_then(|v| v.parse::<i64>().ok()).filter(|n| *n > 0);
+    let num = |key: &str| {
+        get(key)
+            .and_then(|v| v.parse::<i64>().ok())
+            .filter(|n| *n > 0)
+    };
     let flag = |key: &str, default: bool| {
         get(key)
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
@@ -293,7 +297,8 @@ pub fn run(db: &mut Db, feed_id: Option<i64>) -> Result<CleanupReport, DbError> 
 pub fn purge_deleted(db: &mut Db, older_than_days: Option<i64>) -> Result<CleanupReport, DbError> {
     let before_bytes = db_bytes(db)?;
     let cutoff = match older_than_days {
-        Some(days) => match Duration::try_days(days).and_then(|d| Utc::now().checked_sub_signed(d)) {
+        Some(days) => match Duration::try_days(days).and_then(|d| Utc::now().checked_sub_signed(d))
+        {
             Some(t) => t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             // Older than the start of time: nothing qualifies.
             None => String::new(),
@@ -311,13 +316,12 @@ pub fn purge_deleted(db: &mut Db, older_than_days: Option<i64>) -> Result<Cleanu
     // its text alone, so for those the description is the identity and
     // stays. They are short, so keeping it costs little.
     let tx = db.conn_mut().transaction()?;
-    tx.execute(
+    tx.prepare_cached(
         "DELETE FROM news_labels WHERE news_id IN
              (SELECT id FROM news WHERE deleted = 1 AND COALESCE(delete_date, '') < ?1)",
-        [&cutoff],
-    )?;
-    let n = tx.execute(
-        "UPDATE news SET deleted = 2, read = 1, new = 0, starred = 0,
+    )?
+    .execute([&cutoff])?;
+    let n = tx.prepare_cached("UPDATE news SET deleted = 2, read = 1, new = 0, starred = 0,
                 description = CASE WHEN TRIM(IFNULL(guid, '')) = '' AND TRIM(IFNULL(link_href, '')) = ''
                                         AND TRIM(IFNULL(title, '')) = ''
                                    THEN description END,
@@ -325,8 +329,7 @@ pub fn purge_deleted(db: &mut Db, older_than_days: Option<i64>) -> Result<Cleanu
                 author_name = NULL, author_uri = NULL, author_email = NULL, category = NULL,
                 comments = NULL, source = NULL, rights = NULL,
                 enclosure_url = NULL, enclosure_type = NULL, enclosure_length = NULL
-         WHERE deleted = 1 AND COALESCE(delete_date, '') < ?1",
-        [&cutoff],
+         WHERE deleted = 1 AND COALESCE(delete_date, '') < ?1")?.execute([&cutoff],
     )?;
     tx.commit()?;
 
@@ -348,7 +351,8 @@ pub fn vacuum(db: &Db) -> Result<i64, DbError> {
     // In WAL mode VACUUM writes the whole database into the -wal file, which
     // then sits beside it, as large, until the app exits. Checkpointing
     // folds it back and truncates it, so the disk space is actually freed.
-    db.conn().execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+    db.conn()
+        .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
     Ok((before - db_bytes(db)?).max(0))
 }
 
@@ -376,7 +380,9 @@ pub fn stats(db: &Db) -> Result<DbStats, DbError> {
     let c = db.conn();
     Ok(DbStats {
         bytes: db_bytes(db)?,
-        feeds: c.query_row("SELECT COUNT(*) FROM feeds WHERE kind = 1", [], |r| r.get(0))?,
+        feeds: c.query_row("SELECT COUNT(*) FROM feeds WHERE kind = 1", [], |r| {
+            r.get(0)
+        })?,
         articles: c.query_row("SELECT COUNT(*) FROM news WHERE deleted = 0", [], |r| {
             r.get(0)
         })?,
@@ -385,9 +391,11 @@ pub fn stats(db: &Db) -> Result<DbStats, DbError> {
             [],
             |r| r.get(0),
         )?,
-        starred: c.query_row("SELECT COUNT(*) FROM news WHERE starred = 1 AND deleted = 0", [], |r| {
-            r.get(0)
-        })?,
+        starred: c.query_row(
+            "SELECT COUNT(*) FROM news WHERE starred = 1 AND deleted = 0",
+            [],
+            |r| r.get(0),
+        )?,
         deleted: c.query_row("SELECT COUNT(*) FROM news WHERE deleted = 1", [], |r| {
             r.get(0)
         })?,

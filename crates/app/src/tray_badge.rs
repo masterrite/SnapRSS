@@ -29,7 +29,11 @@ const GLYPHS: [(char, [u8; 5]); 11] = [
 
 /// The text on the badge: the count up to 99, then "99+".
 pub fn badge_text(n: i64) -> String {
-    if n > 99 { "99+".into() } else { n.to_string() }
+    if n > 99 {
+        "99+".into()
+    } else {
+        n.to_string()
+    }
 }
 
 /// `base` (RGBA, `w` x `h`) with a red badge carrying `text` in its lower
@@ -97,11 +101,19 @@ pub async fn refresh(app: &AppHandle) {
         let seq = READ_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
         let unread: i64 = db
             .conn()
-            .query_row("SELECT COUNT(*) FROM news WHERE deleted = 0 AND read = 0", [], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM news WHERE deleted = 0 AND read = 0",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
         let on = db
             .conn()
-            .query_row("SELECT value FROM settings WHERE key = 'tray.show_unread'", [], |r| r.get::<_, String>(0))
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'tray.show_unread'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
             .map(|v| v != "0")
             .unwrap_or(true);
         (seq, unread, on)
@@ -125,12 +137,25 @@ fn show(app: &AppHandle, unread: i64, on: bool) {
     if SHOWN.swap(want, Ordering::AcqRel) == want {
         return;
     }
-    let Some(tray) = app.tray_by_id("main") else { return };
-    let Some(icon) = app.default_window_icon() else { return };
-    let tooltip = if on && unread > 0 { format!("SnapRSS · {unread} unread") } else { "SnapRSS".to_string() };
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
+    let Some(icon) = app.default_window_icon() else {
+        return;
+    };
+    let tooltip = if on && unread > 0 {
+        format!("SnapRSS · {unread} unread")
+    } else {
+        "SnapRSS".to_string()
+    };
     let _ = tray.set_tooltip(Some(tooltip));
     let image = if on && unread > 0 {
-        let rgba = draw_badge(icon.rgba(), icon.width(), icon.height(), &badge_text(unread));
+        let rgba = draw_badge(
+            icon.rgba(),
+            icon.width(),
+            icon.height(),
+            &badge_text(unread),
+        );
         Image::new_owned(rgba, icon.width(), icon.height())
     } else {
         icon.clone()
@@ -155,9 +180,20 @@ mod tests {
         let base = vec![0x10u8; (w * h * 4) as usize];
         let out = draw_badge(&base, w, h, "12");
         let at = |x: u32, y: u32| &out[((y * w + x) * 4) as usize..((y * w + x) * 4 + 4) as usize];
-        assert_eq!(at(0, 0), &[0x10, 0x10, 0x10, 0x10], "the top left is untouched");
-        assert_eq!(at(w - 2, h - 2), &[0xD1, 0x34, 0x38, 0xFF], "the corner is the badge");
-        let white = out.chunks(4).filter(|p| *p == [0xFF, 0xFF, 0xFF, 0xFF]).count();
+        assert_eq!(
+            at(0, 0),
+            &[0x10, 0x10, 0x10, 0x10],
+            "the top left is untouched"
+        );
+        assert_eq!(
+            at(w - 2, h - 2),
+            &[0xD1, 0x34, 0x38, 0xFF],
+            "the corner is the badge"
+        );
+        let white = out
+            .chunks(4)
+            .filter(|p| *p == [0xFF, 0xFF, 0xFF, 0xFF])
+            .count();
         // "1" has 8 lit cells and "2" 11, each 2x2 at this size.
         assert_eq!(white, (8 + 11) * 4);
     }

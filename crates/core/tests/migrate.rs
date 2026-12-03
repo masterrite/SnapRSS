@@ -8,7 +8,9 @@ fn an_older_database_gains_the_icon_column_and_keeps_its_version() {
     let path = dir.path().join("old.db");
     {
         let db = Db::open(&path).unwrap();
-        db.conn().execute_batch("ALTER TABLE feeds DROP COLUMN icon_checked").unwrap();
+        db.conn()
+            .execute_batch("ALTER TABLE feeds DROP COLUMN icon_checked")
+            .unwrap();
     }
     let db = Db::open(&path).unwrap();
     let has: bool = db
@@ -21,7 +23,11 @@ fn an_older_database_gains_the_icon_column_and_keeps_its_version() {
     assert!(has);
     let v: String = db
         .conn()
-        .query_row("SELECT value FROM settings WHERE key = 'schema_version'", [], |r| r.get(0))
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'schema_version'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(
         v,
@@ -44,8 +50,18 @@ fn cached_webtoon_extractions_are_dropped_once() {
                  DELETE FROM settings WHERE key = 'repair.webtoon_extract';",
             )
             .unwrap();
-        db.conn().execute(insert, ["a", "https://www.webtoons.com/en/canvas/nerd-and-jock/ep-1/viewer?episode_no=1"]).unwrap();
-        db.conn().execute(insert, ["b", "https://blog.test/post"]).unwrap();
+        db.conn()
+            .execute(
+                insert,
+                [
+                    "a",
+                    "https://www.webtoons.com/en/canvas/nerd-and-jock/ep-1/viewer?episode_no=1",
+                ],
+            )
+            .unwrap();
+        db.conn()
+            .execute(insert, ["b", "https://blog.test/post"])
+            .unwrap();
     }
     let cached = |db: &Db| -> Vec<Option<String>> {
         db.conn()
@@ -57,10 +73,19 @@ fn cached_webtoon_extractions_are_dropped_once() {
             .collect()
     };
     let db = Db::open(&path).unwrap();
-    assert_eq!(cached(&db), vec![None, Some("<p>episode list</p>".to_string())], "only the Webtoon one goes");
+    assert_eq!(
+        cached(&db),
+        vec![None, Some("<p>episode list</p>".to_string())],
+        "only the Webtoon one goes"
+    );
 
     // Extracted again afterwards, it stays: the repair ran once.
-    db.conn().execute("UPDATE news SET article_html = '<p>panels</p>' WHERE guid = 'a'", []).unwrap();
+    db.conn()
+        .execute(
+            "UPDATE news SET article_html = '<p>panels</p>' WHERE guid = 'a'",
+            [],
+        )
+        .unwrap();
     drop(db);
     let db = Db::open(&path).unwrap();
     assert_eq!(cached(&db)[0].as_deref(), Some("<p>panels</p>"));

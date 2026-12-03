@@ -41,7 +41,9 @@ fn set(db: &Db, feed: i64, sql: &str) {
 
 fn live(db: &Db) -> i64 {
     db.conn()
-        .query_row("SELECT COUNT(*) FROM news WHERE deleted = 0", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM news WHERE deleted = 0", [], |r| {
+            r.get(0)
+        })
         .unwrap()
 }
 
@@ -93,8 +95,14 @@ fn deletes_past_an_age_limit() {
     // An article aged exactly the limit is a sub-second race between the
     // fixture's timestamp and the cutoff, so assert either side of it rather
     // than on it.
-    assert!(kept.contains(&"Article 13".to_string()), "13 days old was deleted");
-    assert!(!kept.contains(&"Article 15".to_string()), "15 days old survived");
+    assert!(
+        kept.contains(&"Article 13".to_string()),
+        "13 days old was deleted"
+    );
+    assert!(
+        !kept.contains(&"Article 15".to_string()),
+        "15 days old survived"
+    );
     assert!(!kept.contains(&"Article 39".to_string()));
     assert!(kept.len() == 14 || kept.len() == 15, "kept {}", kept.len());
 }
@@ -103,13 +111,19 @@ fn deletes_past_an_age_limit() {
 fn unread_articles_are_protected_by_default() {
     let (mut db, feed) = db_with(30);
     db.conn()
-        .execute("UPDATE news SET read = 0 WHERE title IN ('Article 25','Article 26')", [])
+        .execute(
+            "UPDATE news SET read = 0 WHERE title IN ('Article 25','Article 26')",
+            [],
+        )
         .unwrap();
     set(&db, feed, "max_to_keep = 5, max_to_keep_enable = 1");
 
     cleanup::run(&mut db, None).unwrap();
     let kept = titles_live(&db);
-    assert!(kept.contains(&"Article 25".to_string()), "unread was deleted: {kept:?}");
+    assert!(
+        kept.contains(&"Article 25".to_string()),
+        "unread was deleted: {kept:?}"
+    );
     assert!(kept.contains(&"Article 26".to_string()));
     // 5 newest plus the 2 protected unread ones.
     assert_eq!(kept.len(), 7);
@@ -173,7 +187,10 @@ fn protections_can_be_turned_off() {
 fn delete_read_leaves_unread_behind() {
     let (mut db, feed) = db_with(10);
     db.conn()
-        .execute("UPDATE news SET read = 0 WHERE title IN ('Article 3','Article 7')", [])
+        .execute(
+            "UPDATE news SET read = 0 WHERE title IN ('Article 3','Article 7')",
+            [],
+        )
         .unwrap();
     set(&db, feed, "delete_read = 1");
 
@@ -189,7 +206,10 @@ fn keep_count_measures_the_whole_feed_not_just_deletable_rows() {
     // would quietly retain far more than asked.
     let (mut db, feed) = db_with(20);
     db.conn()
-        .execute("UPDATE news SET starred = 1 WHERE title IN ('Article 10','Article 11')", [])
+        .execute(
+            "UPDATE news SET starred = 1 WHERE title IN ('Article 10','Article 11')",
+            [],
+        )
         .unwrap();
     set(&db, feed, "max_to_keep = 5, max_to_keep_enable = 1");
 
@@ -274,7 +294,10 @@ fn a_feeds_own_limit_beats_the_global_one() {
         .unwrap();
     set(&db, feed, "max_to_keep = 12, max_to_keep_enable = 1");
 
-    assert_eq!(cleanup::retention_for(&db, feed).unwrap().max_to_keep, Some(12));
+    assert_eq!(
+        cleanup::retention_for(&db, feed).unwrap().max_to_keep,
+        Some(12)
+    );
     cleanup::run(&mut db, None).unwrap();
     assert_eq!(live(&db), 12);
 }
@@ -319,9 +342,17 @@ fn purge_empties_the_trash_and_keeps_only_identity() {
 
     let r = cleanup::purge_deleted(&mut db, None).unwrap();
     assert_eq!(r.purged, 15);
-    let count = |sql: &str| db.conn().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    let count = |sql: &str| {
+        db.conn()
+            .query_row(sql, [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
     assert_eq!(count("SELECT COUNT(*) FROM news WHERE deleted = 0"), 5);
-    assert_eq!(count("SELECT COUNT(*) FROM news WHERE deleted = 1"), 0, "trash is empty");
+    assert_eq!(
+        count("SELECT COUNT(*) FROM news WHERE deleted = 1"),
+        0,
+        "trash is empty"
+    );
     assert_eq!(
         count("SELECT COUNT(*) FROM news WHERE deleted = 2 AND description IS NULL AND content IS NULL
                  AND title IS NOT NULL"),
@@ -351,7 +382,8 @@ fn purge_can_spare_recently_deleted_articles() {
     assert_eq!(r.purged, 2, "only the ones deleted over a week ago");
     assert_eq!(
         db.conn()
-            .query_row("SELECT COUNT(*) FROM news WHERE deleted < 2", [], |r| r.get::<_, i64>(0))
+            .query_row("SELECT COUNT(*) FROM news WHERE deleted < 2", [], |r| r
+                .get::<_, i64>(0))
             .unwrap(),
         4
     );
@@ -371,10 +403,16 @@ fn counters_are_rebuilt_after_a_run() {
     );
     cleanup::run(&mut db, None).unwrap();
 
-    assert_eq!(db.total_unread().unwrap(), 5, "tree counts follow the deletion");
+    assert_eq!(
+        db.total_unread().unwrap(),
+        5,
+        "tree counts follow the deletion"
+    );
     let feed_unread: i64 = db
         .conn()
-        .query_row("SELECT unread FROM feeds WHERE id = ?1", [feed], |r| r.get(0))
+        .query_row("SELECT unread FROM feeds WHERE id = ?1", [feed], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(feed_unread, 5);
 }
@@ -405,7 +443,10 @@ fn stats_describe_the_database() {
         .execute("UPDATE news SET starred = 1 WHERE title = 'Article 2'", [])
         .unwrap();
     db.conn()
-        .execute("UPDATE news SET article_html = '<p>x</p>' WHERE title = 'Article 3'", [])
+        .execute(
+            "UPDATE news SET article_html = '<p>x</p>' WHERE title = 'Article 3'",
+            [],
+        )
         .unwrap();
     db.recompute_counters().unwrap();
 
@@ -430,9 +471,21 @@ fn stats_describe_the_database() {
 #[test]
 fn a_noop_ruleset_is_recognised() {
     assert!(Retention::default().is_noop());
-    assert!(Retention { max_to_keep: Some(0), ..Default::default() }.is_noop());
-    assert!(!Retention { delete_read: true, ..Default::default() }.is_noop());
-    assert!(!Retention { max_age_days: Some(1), ..Default::default() }.is_noop());
+    assert!(Retention {
+        max_to_keep: Some(0),
+        ..Default::default()
+    }
+    .is_noop());
+    assert!(!Retention {
+        delete_read: true,
+        ..Default::default()
+    }
+    .is_noop());
+    assert!(!Retention {
+        max_age_days: Some(1),
+        ..Default::default()
+    }
+    .is_noop());
 }
 
 #[test]
@@ -503,7 +556,10 @@ fn a_feed_with_its_own_rules_keeps_its_own_protections() {
     );
 
     let r = cleanup::retention_for(&db, feed).unwrap();
-    assert!(r.never_delete_unread, "the feed's own protection was overridden");
+    assert!(
+        r.never_delete_unread,
+        "the feed's own protection was overridden"
+    );
 
     cleanup::run(&mut db, None).unwrap();
     assert_eq!(live(&db), 30, "unread articles were deleted anyway");
@@ -526,7 +582,12 @@ fn quiterss_read_value_counts_as_read() {
 #[test]
 fn delete_once_read_leaves_unread_articles_whatever_the_protections() {
     let (mut db, feed) = db_with(4);
-    db.conn().execute("UPDATE news SET read = 0 WHERE title IN ('Article 0', 'Article 1')", []).unwrap();
+    db.conn()
+        .execute(
+            "UPDATE news SET read = 0 WHERE title IN ('Article 0', 'Article 1')",
+            [],
+        )
+        .unwrap();
     set(&db, feed, "delete_read = 1, never_delete_unread = 0");
     cleanup::run(&mut db, None).unwrap();
     assert_eq!(live(&db), 2);
@@ -535,8 +596,12 @@ fn delete_once_read_leaves_unread_articles_whatever_the_protections() {
 #[test]
 fn the_starred_count_leaves_out_deleted_articles() {
     let (db, _) = db_with(3);
-    db.conn().execute("UPDATE news SET starred = 1", []).unwrap();
-    db.conn().execute("UPDATE news SET deleted = 1 WHERE title = 'Article 0'", []).unwrap();
+    db.conn()
+        .execute("UPDATE news SET starred = 1", [])
+        .unwrap();
+    db.conn()
+        .execute("UPDATE news SET deleted = 1 WHERE title = 'Article 0'", [])
+        .unwrap();
     assert_eq!(cleanup::stats(&db).unwrap().starred, 2);
 }
 
@@ -545,7 +610,12 @@ fn compacting_leaves_no_large_wal_file_behind() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("c.db");
     let mut db = snaprss_core::Db::open(&path).unwrap();
-    db.conn().execute("INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'f', 'https://f.test/')", []).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'f', 'https://f.test/')",
+            [],
+        )
+        .unwrap();
     let big = "x".repeat(4000);
     for i in 0..500 {
         db.conn()
@@ -557,14 +627,21 @@ fn compacting_leaves_no_large_wal_file_behind() {
     }
     cleanup::purge_deleted(&mut db, None).unwrap();
     cleanup::vacuum(&db).unwrap();
-    let wal = std::fs::metadata(dir.path().join("c.db-wal")).map(|m| m.len()).unwrap_or(0);
+    let wal = std::fs::metadata(dir.path().join("c.db-wal"))
+        .map(|m| m.len())
+        .unwrap_or(0);
     assert!(wal < 64 * 1024, "wal is {wal} bytes");
 }
 
 #[test]
 fn recounting_one_feed_after_a_change_matches_a_full_recount() {
     let (db, feed) = db_with(6);
-    db.conn().execute("INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'Other', 'https://o.test/')", []).unwrap();
+    db.conn()
+        .execute(
+            "INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'Other', 'https://o.test/')",
+            [],
+        )
+        .unwrap();
     let ids: Vec<i64> = db
         .conn()
         .prepare("SELECT id FROM news WHERE feed_id = ?1 LIMIT 2")
@@ -574,16 +651,26 @@ fn recounting_one_feed_after_a_change_matches_a_full_recount() {
         .map(Result::unwrap)
         .collect();
     db.conn().execute("UPDATE news SET read = 0", []).unwrap();
-    db.conn().execute("UPDATE news SET deleted = 1 WHERE id = ?1", [ids[0]]).unwrap();
+    db.conn()
+        .execute("UPDATE news SET deleted = 1 WHERE id = ?1", [ids[0]])
+        .unwrap();
     db.recompute_counters_for_news(&ids).unwrap();
     let partial: (i64, i64) = db
         .conn()
-        .query_row("SELECT unread, undelete_count FROM feeds WHERE id = ?1", [feed], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(
+            "SELECT unread, undelete_count FROM feeds WHERE id = ?1",
+            [feed],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .unwrap();
     db.recompute_counters().unwrap();
     let full: (i64, i64) = db
         .conn()
-        .query_row("SELECT unread, undelete_count FROM feeds WHERE id = ?1", [feed], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row(
+            "SELECT unread, undelete_count FROM feeds WHERE id = ?1",
+            [feed],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .unwrap();
     assert_eq!(partial, full);
     assert_eq!(full, (5, 5));
@@ -654,7 +741,9 @@ fn purging_an_item_with_only_a_description_keeps_the_description() {
     // An article with a title is still identified by it; its body goes.
     let body: Option<String> = db
         .conn()
-        .query_row("SELECT description FROM news WHERE guid = 'g0'", [], |r| r.get(0))
+        .query_row("SELECT description FROM news WHERE guid = 'g0'", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(body, None);
 }

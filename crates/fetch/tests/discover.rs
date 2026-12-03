@@ -36,24 +36,41 @@ async fn finds_feeds_from_a_page_or_takes_a_feed_as_it_is() {
     let cfg = FetchConfig::default();
     let client = build_client(&cfg).unwrap();
 
-    let found = discover(&client, &cfg, &format!("{}/", server.uri())).await.unwrap();
+    let found = discover(&client, &cfg, &format!("{}/", server.uri()))
+        .await
+        .unwrap();
     let urls: Vec<_> = found.iter().map(|f| f.url.clone()).collect();
     assert_eq!(
         urls,
-        [format!("{}/feed.xml", server.uri()), format!("{}/comments.atom", server.uri())],
+        [
+            format!("{}/feed.xml", server.uri()),
+            format!("{}/comments.atom", server.uri())
+        ],
         "both feeds, resolved, once each; the translation link is not a feed"
     );
     assert_eq!(found[0].title.as_deref(), Some("Posts"));
 
-    let direct = discover(&client, &cfg, &format!("{}/feed.xml", server.uri())).await.unwrap();
+    let direct = discover(&client, &cfg, &format!("{}/feed.xml", server.uri()))
+        .await
+        .unwrap();
     assert_eq!(direct.len(), 1);
-    assert_eq!(direct[0].title.as_deref(), Some("The Blog"), "a feed address is taken as it is");
+    assert_eq!(
+        direct[0].title.as_deref(),
+        Some("The Blog"),
+        "a feed address is taken as it is"
+    );
 }
 
 #[tokio::test]
 async fn tries_the_usual_paths_when_the_page_names_none() {
     let server = MockServer::start().await;
-    serve(&server, "/", "<html><body>no links</body></html>", "text/html").await;
+    serve(
+        &server,
+        "/",
+        "<html><body>no links</body></html>",
+        "text/html",
+    )
+    .await;
     serve(&server, "/rss.xml", RSS, "text/xml").await;
     let cfg = FetchConfig::default();
     let client = build_client(&cfg).unwrap();
@@ -62,8 +79,17 @@ async fn tries_the_usual_paths_when_the_page_names_none() {
     assert_eq!(found[0].url, format!("{}/rss.xml", server.uri()));
 
     let empty = MockServer::start().await;
-    serve(&empty, "/", "<html><body>nothing here</body></html>", "text/html").await;
-    assert!(discover(&client, &cfg, &empty.uri()).await.unwrap().is_empty());
+    serve(
+        &empty,
+        "/",
+        "<html><body>nothing here</body></html>",
+        "text/html",
+    )
+    .await;
+    assert!(discover(&client, &cfg, &empty.uri())
+        .await
+        .unwrap()
+        .is_empty());
 }
 
 #[test]

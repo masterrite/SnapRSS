@@ -105,7 +105,10 @@ fn parse_ts(s: &str) -> Option<DateTime<Utc>> {
 /// when there is neither. The random one made an item with no guid, link or
 /// title look new on every poll, and a made-up id can never be told apart from
 /// a real one, which the identity rules need to do.
-pub fn parse_feed(bytes: &[u8], base_url: &str) -> Result<ParsedFeed, feed_rs::parser::ParseFeedError> {
+pub fn parse_feed(
+    bytes: &[u8],
+    base_url: &str,
+) -> Result<ParsedFeed, feed_rs::parser::ParseFeedError> {
     parse_feed_with(bytes, base_url, None)
 }
 
@@ -122,7 +125,9 @@ pub fn parse_feed_with(
 ) -> Result<ParsedFeed, feed_rs::parser::ParseFeedError> {
     let transcoded = transcode_by_header(bytes, content_type);
     let bytes = transcoded.as_deref().unwrap_or(bytes);
-    let chinese = crate::dates::looks_chinese(&String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]));
+    let chinese = crate::dates::looks_chinese(&String::from_utf8_lossy(
+        &bytes[..bytes.len().min(64 * 1024)],
+    ));
     feed_rs::parser::Builder::new()
         .base_uri(Some(base_url))
         .id_generator(|_, _, _| String::new())
@@ -139,7 +144,9 @@ fn transcode_by_header(bytes: &[u8], content_type: Option<&str>) -> Option<Vec<u
     }
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).to_ascii_lowercase();
     let declares = head.trim_start().starts_with("<?xml")
-        && head.find("?>").is_some_and(|end| head[..end].contains("encoding="));
+        && head
+            .find("?>")
+            .is_some_and(|end| head[..end].contains("encoding="));
     if declares {
         return None;
     }
@@ -181,7 +188,9 @@ fn find_existing(
     let title = present(title);
 
     let first = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<Option<i64>, rusqlite::Error> {
-        tx.query_row(sql, p, |r| r.get(0)).optional()
+        tx.prepare_cached(sql)?
+            .query_row(p, |r| r.get(0))
+            .optional()
     };
 
     if let Some(g) = guid {
@@ -345,7 +354,10 @@ fn entry_title(entry: &Entry) -> Option<String> {
 fn entry_enclosure(entry: &Entry) -> Option<&feed_rs::model::MediaContent> {
     let all: Vec<_> = entry.media.iter().flat_map(|m| m.content.iter()).collect();
     let kind = |c: &&feed_rs::model::MediaContent| {
-        c.content_type.as_ref().map(|t| t.ty().to_string()).unwrap_or_default()
+        c.content_type
+            .as_ref()
+            .map(|t| t.ty().to_string())
+            .unwrap_or_default()
     };
     all.iter()
         .find(|c| matches!(kind(c).as_str(), "audio" | "video"))
@@ -420,10 +432,8 @@ pub fn ingest(
             // cleared to nothing since) get their real one back. Not counted
             // as an edit: nothing the reader wrote changed.
             if author.is_some() {
-                tx.execute(
-                    "UPDATE news SET author_name = ?1
-                     WHERE id = ?2 AND deleted <> 2 AND (author_name IS NULL OR author_name = 'author')",
-                    params![author, id],
+                tx.prepare_cached("UPDATE news SET author_name = ?1
+                     WHERE id = ?2 AND deleted <> 2 AND (author_name IS NULL OR author_name = 'author')")?.execute(params![author, id],
                 )?;
             }
             if rules.apply_edits {
@@ -434,27 +444,28 @@ pub fn ingest(
                 // Never a purged stub (deleted = 2). Cleanup emptied it to
                 // free the space, and it stays only to be recognised; filling
                 // it in again brought the body back on the next poll.
-                let changed = tx.execute(
-                    "UPDATE news SET title = ?1, description = ?2, content = ?3, modified = ?4
+                let changed = tx
+                    .prepare_cached(
+                        "UPDATE news SET title = ?1, description = ?2, content = ?3, modified = ?4
                      WHERE id = ?5 AND deleted <> 2
                        AND (IFNULL(title,'') <> IFNULL(?1,'')
                             OR IFNULL(description,'') <> IFNULL(?2,'')
                             OR IFNULL(content,'') <> IFNULL(?3,''))",
-                    params![
+                    )?
+                    .execute(params![
                         title,
                         summary,
                         content,
                         entry.updated.as_ref().map(fmt_ts),
                         id
-                    ],
-                )?;
+                    ])?;
                 if changed > 0 {
                     report.updated += 1;
                     // The extracted article is stale once the source text moved.
-                    tx.execute(
+                    tx.prepare_cached(
                         "UPDATE news SET article_html = NULL, article_fetched = NULL WHERE id = ?1",
-                        [id],
-                    )?;
+                    )?
+                    .execute([id])?;
                 }
             }
             continue;
@@ -474,7 +485,7 @@ pub fn ingest(
         };
         let enclosure = entry_enclosure(entry);
 
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO news (
                 feed_id, guid, guid_is_link, title, description, content,
                 published, modified, received, author_name, category,
@@ -486,26 +497,26 @@ pub fn ingest(
                 ?12, ?12, ?13, ?14, ?15,
                 1, 0, 0, 0
              )",
-            params![
-                feed_id,
-                guid,
-                guid.as_deref()
-                    .map(|g| g.starts_with("http") as i64)
-                    .unwrap_or(0),
-                title,
-                summary,
-                content,
-                published_s,
-                entry.updated.as_ref().map(fmt_ts),
-                received,
-                author,
-                categories,
-                link,
-                enclosure.and_then(|c| c.url.as_ref().map(|u| u.to_string())),
-                enclosure.and_then(|c| c.content_type.as_ref().map(|t| t.to_string())),
-                enclosure.and_then(|c| c.size.map(|s| s as i64)),
-            ],
-        )?;
+        )?
+        .execute(params![
+            feed_id,
+            guid,
+            guid.as_deref()
+                .map(|g| g.starts_with("http") as i64)
+                .unwrap_or(0),
+            title,
+            summary,
+            content,
+            published_s,
+            entry.updated.as_ref().map(fmt_ts),
+            received,
+            author,
+            categories,
+            link,
+            enclosure.and_then(|c| c.url.as_ref().map(|u| u.to_string())),
+            enclosure.and_then(|c| c.content_type.as_ref().map(|t| t.to_string())),
+            enclosure.and_then(|c| c.size.map(|s| s as i64)),
+        ])?;
         report.inserted += 1;
 
         // Filters run here, on the row that was just written, inside the same
@@ -541,9 +552,13 @@ pub fn ingest(
                 if eff.delete {
                     report.filtered_away += 1;
                 }
-                report.sounds.extend(eff.sounds.iter().filter(|p| !p.trim().is_empty()).cloned());
+                report
+                    .sounds
+                    .extend(eff.sounds.iter().filter(|p| !p.trim().is_empty()).cloned());
                 if !eff.notify.is_empty() {
-                    report.notify.push(title.clone().unwrap_or_else(|| "(untitled)".into()));
+                    report
+                        .notify
+                        .push(title.clone().unwrap_or_else(|| "(untitled)".into()));
                 }
                 filters::apply(&tx, news_id, &eff)?;
             }

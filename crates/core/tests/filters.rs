@@ -188,7 +188,10 @@ fn hits(e: &Engine, c: &Candidate<'_>) -> bool {
 #[test]
 fn text_operators() {
     let a = art("Rust 1.90 released", "notes about the release");
-    assert!(hits(&one(Field::Title, Op::Contains, "rust", Match::All), &a));
+    assert!(hits(
+        &one(Field::Title, Op::Contains, "rust", Match::All),
+        &a
+    ));
     assert!(hits(
         &one(Field::Title, Op::BeginsWith, "Rust", Match::All),
         &a
@@ -696,7 +699,10 @@ fn saving_over_a_filter_replaces_its_conditions_rather_than_adding_to_them() {
         .query_row("SELECT COUNT(*) FROM filter_conditions", [], |r| r.get(0))
         .unwrap();
     assert_eq!(n, 1);
-    assert_eq!(load_filters(db.conn(), false).unwrap()[0].conditions[0].content, "b");
+    assert_eq!(
+        load_filters(db.conn(), false).unwrap()[0].conditions[0].content,
+        "b"
+    );
 }
 
 #[test]
@@ -761,8 +767,22 @@ fn reordering_past_the_end_is_a_clamp_not_a_panic() {
 #[test]
 fn a_removed_feed_leaves_every_filter_list() {
     let db = db();
-    raw_filter(&db, 1, 1, Some(",3,57,"), &[("title", "contains", "x")], &[("delete", None)]);
-    raw_filter(&db, 2, 1, Some(",57,"), &[("title", "contains", "x")], &[("delete", None)]);
+    raw_filter(
+        &db,
+        1,
+        1,
+        Some(",3,57,"),
+        &[("title", "contains", "x")],
+        &[("delete", None)],
+    );
+    raw_filter(
+        &db,
+        2,
+        1,
+        Some(",57,"),
+        &[("title", "contains", "x")],
+        &[("delete", None)],
+    );
     let gone: std::collections::HashSet<i64> = [57].into_iter().collect();
     snaprss_core::filters::forget_feeds(db.conn(), &gone).unwrap();
     let lists: Vec<String> = db
@@ -773,5 +793,9 @@ fn a_removed_feed_leaves_every_filter_list() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(lists, [",3,", ","], "a list that empties applies to nothing, not everything");
+    assert_eq!(
+        lists,
+        [",3,", ","],
+        "a list that empties applies to nothing, not everything"
+    );
 }

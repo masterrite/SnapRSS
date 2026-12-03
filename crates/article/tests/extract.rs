@@ -296,7 +296,10 @@ fn srcset_urls_keep_their_commas_and_any_data_placeholder_is_replaced() {
         <picture><img data-src="https://kn.test/pic-only-lazy.jpg"></picture>
     </div>"#;
     let out = resolve_lazy_images(html);
-    assert!(out.contains("https://res.test/upload/w_400,h_300,c_fill/a.jpg"), "{out}");
+    assert!(
+        out.contains("https://res.test/upload/w_400,h_300,c_fill/a.jpg"),
+        "{out}"
+    );
     assert!(out.contains("https://kn.test/svg-lazy.jpg"), "{out}");
     assert!(out.contains("https://kn.test/png-lazy.jpg"), "{out}");
     assert!(out.contains("https://kn.test/pic-lazy.jpg"), "{out}");
@@ -310,13 +313,20 @@ fn data_urls_are_images_only_never_links() {
         None,
     );
     assert!(!out.contains("data:text/html"), "{out}");
-    assert!(out.contains("data:image/png"), "inline images still allowed: {out}");
+    assert!(
+        out.contains("data:image/png"),
+        "inline images still allowed: {out}"
+    );
 }
 
 #[test]
 fn reading_time_counts_cjk_characters() {
     let zh: String = "机核网发布了新的文章".repeat(450); // 4,500 characters
-    assert!(snaprss_article::read_minutes(&zh) >= 9, "{}", snaprss_article::read_minutes(&zh));
+    assert!(
+        snaprss_article::read_minutes(&zh) >= 9,
+        "{}",
+        snaprss_article::read_minutes(&zh)
+    );
     let en = "word ".repeat(450);
     assert_eq!(snaprss_article::read_minutes(&en), 2);
 }
@@ -329,14 +339,21 @@ fn pages_are_decoded_in_their_own_charset() {
     assert!(snaprss_article::decode_html(&gbk, None).contains("中文正文"));
     // From the header, which wins over a wrong <meta>.
     let (big5, _, _) = encoding_rs::BIG5.encode("<meta charset=\"utf-8\"><p>繁體中文</p>");
-    assert!(snaprss_article::decode_html(&big5, Some("text/html; charset=big5")).contains("繁體中文"));
+    assert!(
+        snaprss_article::decode_html(&big5, Some("text/html; charset=big5")).contains("繁體中文")
+    );
     // Plain UTF-8 still works.
-    assert!(snaprss_article::decode_html("<p>中文</p>".as_bytes(), Some("text/html")).contains("中文"));
+    assert!(
+        snaprss_article::decode_html("<p>中文</p>".as_bytes(), Some("text/html")).contains("中文")
+    );
 }
 
 #[test]
 fn noscript_images_become_real_images_once() {
-    let out = sanitise_feed_html(r#"<p>x</p><noscript><img src="https://a.test/b.jpg"></noscript>"#, None);
+    let out = sanitise_feed_html(
+        r#"<p>x</p><noscript><img src="https://a.test/b.jpg"></noscript>"#,
+        None,
+    );
     assert!(out.contains("<img src=\"https://a.test/b.jpg\""), "{out}");
     assert!(!out.contains("&lt;img"), "{out}");
     let out = resolve_lazy_images(
@@ -352,14 +369,23 @@ fn named_placeholder_files_and_empty_lazy_attributes() {
            <img src="/static/none.gif" file="/att/2.jpg">
            <img src="data:image/gif;base64,R0l=" data-src="" data-original="https://x.test/orig.jpg">"#,
     );
-    assert!(out.contains("/img/real.jpg") && !out.contains("loading.gif"), "{out}");
-    assert!(out.contains("src=\"/att/2.jpg\"") && !out.contains("none.gif"), "{out}");
+    assert!(
+        out.contains("/img/real.jpg") && !out.contains("loading.gif"),
+        "{out}"
+    );
+    assert!(
+        out.contains("src=\"/att/2.jpg\"") && !out.contains("none.gif"),
+        "{out}"
+    );
     assert!(out.contains("https://x.test/orig.jpg"), "{out}");
 }
 
 #[test]
 fn title_entities() {
-    assert_eq!(snaprss_article::decode_entities("AT&amp;T &nbsp;news &#8212; ok &bogus;"), "AT&T  news — ok &bogus;");
+    assert_eq!(
+        snaprss_article::decode_entities("AT&amp;T &nbsp;news &#8212; ok &bogus;"),
+        "AT&T  news — ok &bogus;"
+    );
 }
 
 #[test]
@@ -374,11 +400,20 @@ fn a_data_link_split_by_a_tab_or_newline_is_still_refused() {
         "java&#x09;script:alert(1)",
         "  JaVaScRiPt:alert(1)",
     ] {
-        let out = sanitise_feed_html(&format!(r#"<a href="{href}">x</a>"#), Some("https://f.test/post/1"));
+        let out = sanitise_feed_html(
+            &format!(r#"<a href="{href}">x</a>"#),
+            Some("https://f.test/post/1"),
+        );
         assert!(!out.contains("href"), "{href} -> {out}");
     }
-    let out = sanitise_feed_html(r#"<a href="/rel">x</a><a href="mailto:a@f.test">m</a>"#, Some("https://f.test/post/1"));
-    assert!(out.contains(r#"href="https://f.test/rel""#) && out.contains("mailto:a@f.test"), "{out}");
+    let out = sanitise_feed_html(
+        r#"<a href="/rel">x</a><a href="mailto:a@f.test">m</a>"#,
+        Some("https://f.test/post/1"),
+    );
+    assert!(
+        out.contains(r#"href="https://f.test/rel""#) && out.contains("mailto:a@f.test"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -386,11 +421,20 @@ fn icon_links_honour_base_href_like_feed_links() {
     let html = r#"<html><head><base href="https://cdn.test/assets/">
         <link rel="icon" href="fav.png">
         <link rel="alternate" type="application/rss+xml" href="feed.xml"></head></html>"#;
-    assert_eq!(snaprss_article::icon_links(html, "https://site.test/blog/"), ["https://cdn.test/assets/fav.png"]);
-    assert_eq!(snaprss_article::feed_links(html, "https://site.test/blog/")[0].url, "https://cdn.test/assets/feed.xml");
+    assert_eq!(
+        snaprss_article::icon_links(html, "https://site.test/blog/"),
+        ["https://cdn.test/assets/fav.png"]
+    );
+    assert_eq!(
+        snaprss_article::feed_links(html, "https://site.test/blog/")[0].url,
+        "https://cdn.test/assets/feed.xml"
+    );
     // Without one, the page's own address.
     assert_eq!(
-        snaprss_article::icon_links(r#"<link rel="icon" href="fav.png">"#, "https://site.test/blog/"),
+        snaprss_article::icon_links(
+            r#"<link rel="icon" href="fav.png">"#,
+            "https://site.test/blog/"
+        ),
         ["https://site.test/blog/fav.png"]
     );
 }
@@ -415,12 +459,25 @@ const WEBTOON_EPISODE: &str = r#"<!doctype html><html><head><title>Nerd and Jock
 fn a_webtoon_episode_is_its_panels_and_the_creators_note() {
     let url = "https://www.webtoons.com/en/canvas/nerd-and-jock/nerd-and-jock-ep-348/viewer?title_no=135963&episode_no=348";
     let a = extract(WEBTOON_EPISODE, url).unwrap();
-    let imgs: Vec<&str> = a.html.match_indices("<img").map(|(i, _)| &a.html[i..]).collect();
-    assert_eq!(imgs.len(), 2, "the two panels and not the episode thumbnails: {}", a.html);
+    let imgs: Vec<&str> = a
+        .html
+        .match_indices("<img")
+        .map(|(i, _)| &a.html[i..])
+        .collect();
+    assert_eq!(
+        imgs.len(),
+        2,
+        "the two panels and not the episode thumbnails: {}",
+        a.html
+    );
     // The host that serves them without webtoons.com as the referrer.
     assert!(imgs[0].starts_with(r#"<img src="https://swebtoon-phinf.pstatic.net/20260925_81/panel1_PNG/a.png?type=opti""#), "{}", a.html);
     assert!(imgs[1].starts_with(r#"<img src="https://swebtoon-phinf.pstatic.net/20260925_262/panel2_JPEG/b.jpg?type=q90""#), "{}", a.html);
-    assert!(!a.html.contains("bg_transparency") && !a.html.contains("thumb1"), "{}", a.html);
+    assert!(
+        !a.html.contains("bg_transparency") && !a.html.contains("thumb1"),
+        "{}",
+        a.html
+    );
     assert!(a.html.contains("Nerd and Jock playing football together!"));
     assert_eq!(a.title.as_deref(), Some("Nerd and Jock Ep 348"));
     // The feed's own preview image is the first panel: not shown twice.
@@ -432,7 +489,9 @@ fn a_webtoon_episode_is_its_panels_and_the_creators_note() {
 fn a_page_that_is_not_webtoon_is_not_read_as_one() {
     // The same markup elsewhere goes through the ordinary extraction.
     let a = extract(WEBTOON_EPISODE, "https://mirror.test/ep348");
-    assert!(a.map(|a| !a.html.contains("swebtoon-phinf")).unwrap_or(true));
+    assert!(a
+        .map(|a| !a.html.contains("swebtoon-phinf"))
+        .unwrap_or(true));
 }
 
 #[test]
@@ -447,14 +506,26 @@ fn data_url_and_a_transparency_png_are_a_lazy_image() {
 fn the_feeds_own_text_wins_when_it_has_the_words_and_more_pictures() {
     use snaprss_article::feed_is_fuller;
     let words = "一段正文。".repeat(200);
-    let feed = format!(r#"<p>{words}</p><img src="https://i.test/1.jpg"><img src="https://i.test/2.jpg">"#);
+    let feed = format!(
+        r#"<p>{words}</p><img src="https://i.test/1.jpg"><img src="https://i.test/2.jpg">"#
+    );
     // The page drew its pictures with script: same words, no pictures.
-    assert!(feed_is_fuller(&feed, &format!("<p>{words}</p><p>作者：某某</p>")));
+    assert!(feed_is_fuller(
+        &feed,
+        &format!("<p>{words}</p><p>作者：某某</p>")
+    ));
     // The page has every picture too: the extracted article stands.
-    assert!(!feed_is_fuller(&feed, &format!(r#"<p>{words}</p><img src="a"><img src="b">"#)));
+    assert!(!feed_is_fuller(
+        &feed,
+        &format!(r#"<p>{words}</p><img src="a"><img src="b">"#)
+    ));
     // A teaser with pictures against a full article without: the article.
-    let teaser = r#"<p>Short teaser.</p><img src="https://i.test/1.jpg"><img src="https://i.test/2.jpg">"#;
-    assert!(!feed_is_fuller(teaser, &format!("<p>{}</p>", "word ".repeat(400))));
+    let teaser =
+        r#"<p>Short teaser.</p><img src="https://i.test/1.jpg"><img src="https://i.test/2.jpg">"#;
+    assert!(!feed_is_fuller(
+        teaser,
+        &format!("<p>{}</p>", "word ".repeat(400))
+    ));
     // A comic: pictures and no words on either side.
     assert!(feed_is_fuller(r#"<img src="a"><img src="b">"#, "<p></p>"));
 }

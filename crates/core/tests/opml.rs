@@ -288,7 +288,11 @@ fn reimporting_a_file_with_folders_does_not_copy_the_folders() {
     opml::import_str(&mut db, xml).unwrap();
     let before = db.count("feeds").unwrap();
     opml::import_str(&mut db, xml).unwrap();
-    assert_eq!(db.count("feeds").unwrap(), before, "no second Tech or Inner");
+    assert_eq!(
+        db.count("feeds").unwrap(),
+        before,
+        "no second Tech or Inner"
+    );
 }
 
 #[test]
@@ -299,8 +303,17 @@ fn imported_items_go_after_what_is_already_there() {
         r#"<opml><body><outline text="A" xmlUrl="https://1.test/f"/><outline text="B" xmlUrl="https://2.test/f"/></body></opml>"#,
     )
     .unwrap();
-    opml::import_str(&mut db, r#"<opml><body><outline text="C" xmlUrl="https://3.test/f"/></body></opml>"#).unwrap();
-    let roots: Vec<_> = db.children(None).unwrap().into_iter().filter_map(|n| n.text).collect();
+    opml::import_str(
+        &mut db,
+        r#"<opml><body><outline text="C" xmlUrl="https://3.test/f"/></body></opml>"#,
+    )
+    .unwrap();
+    let roots: Vec<_> = db
+        .children(None)
+        .unwrap()
+        .into_iter()
+        .filter_map(|n| n.text)
+        .collect();
     assert_eq!(roots, ["A", "B", "C"]);
 }
 
@@ -314,7 +327,9 @@ fn a_bare_ampersand_or_html_entity_does_not_lose_the_feed() {
     assert_eq!(r.feeds, 1, "{r:?}");
     let (text, url): (String, String) = db
         .conn()
-        .query_row("SELECT text, xml_url FROM feeds", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_row("SELECT text, xml_url FROM feeds", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .unwrap();
     assert_eq!(url, "https://x.test/rss?a=1&b=2");
     assert!(text.contains("News Daily"), "{text}");
@@ -324,7 +339,10 @@ fn a_bare_ampersand_or_html_entity_does_not_lose_the_feed() {
 fn export_drops_characters_xml_forbids() {
     let db = Db::open_in_memory().unwrap();
     db.conn()
-        .execute("INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'Bad\u{b}Title', 'https://x.test/f')", [])
+        .execute(
+            "INSERT INTO feeds(kind, text, xml_url) VALUES(1, 'Bad\u{b}Title', 'https://x.test/f')",
+            [],
+        )
         .unwrap();
     let xml = export_opml(&db).unwrap();
     assert!(!xml.contains('\u{b}'));
@@ -364,9 +382,19 @@ fn outlines_nested_under_a_feed_follow_it_in_order() {
     </body></opml>"#;
     let mut db = Db::open_in_memory().unwrap();
     opml::import_str(&mut db, xml).unwrap();
-    let roots: Vec<_> = db.children(None).unwrap().into_iter().filter_map(|n| n.text).collect();
+    let roots: Vec<_> = db
+        .children(None)
+        .unwrap()
+        .into_iter()
+        .filter_map(|n| n.text)
+        .collect();
     assert_eq!(roots, ["X", "A1", "A2", "Y", "B"]);
-    let rows: Vec<i64> = db.children(None).unwrap().into_iter().map(|n| n.row_to_parent).collect();
+    let rows: Vec<i64> = db
+        .children(None)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.row_to_parent)
+        .collect();
     assert_eq!(rows, [0, 1, 2, 3, 4], "no two share a position");
 }
 
@@ -388,7 +416,9 @@ fn opml_feed_urls_are_trimmed_when_stored_and_compared() {
     assert_eq!((r.feeds, r.duplicates), (1, 2));
     let url: String = db
         .conn()
-        .query_row("SELECT xml_url FROM feeds WHERE text = 'Spaced'", [], |r| r.get(0))
+        .query_row("SELECT xml_url FROM feeds WHERE text = 'Spaced'", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(url, "https://new.test/f.xml");
 }

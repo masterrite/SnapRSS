@@ -244,16 +244,31 @@ mod tests {
     use super::may_resend_credentials;
 
     fn ok(from: &str, to: &str) -> bool {
-        may_resend_credentials(&url::Url::parse(from).unwrap(), &url::Url::parse(to).unwrap())
+        may_resend_credentials(
+            &url::Url::parse(from).unwrap(),
+            &url::Url::parse(to).unwrap(),
+        )
     }
 
     #[test]
     fn a_password_follows_a_redirect_only_on_its_own_server_and_never_down_to_http() {
         assert!(ok("http://h.test/feed", "https://h.test/feed"));
         assert!(ok("https://h.test/feed", "https://h.test:8443/rss"));
-        assert!(!ok("https://h.test/feed", "http://h.test/feed"), "downgrade");
-        assert!(!ok("http://h.test/feed", "https://cdn.h.test/feed"), "another host");
-        assert!(!ok("http://h.test/feed", "https://evil.test/feed"), "another host");
-        assert!(!ok("http://h.test/feed", "http://h.test/feed"), "no redirect, already sent");
+        assert!(
+            !ok("https://h.test/feed", "http://h.test/feed"),
+            "downgrade"
+        );
+        assert!(
+            !ok("http://h.test/feed", "https://cdn.h.test/feed"),
+            "another host"
+        );
+        assert!(
+            !ok("http://h.test/feed", "https://evil.test/feed"),
+            "another host"
+        );
+        assert!(
+            !ok("http://h.test/feed", "http://h.test/feed"),
+            "no redirect, already sent"
+        );
     }
 }

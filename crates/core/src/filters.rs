@@ -104,13 +104,7 @@ const OPS_FOR: &[(Field, &[Op])] = &[
     ),
     (
         Field::Author,
-        &[
-            Op::Contains,
-            Op::NotContains,
-            Op::Is,
-            Op::IsNot,
-            Op::Regex,
-        ],
+        &[Op::Contains, Op::NotContains, Op::Is, Op::IsNot, Op::Regex],
     ),
     (
         Field::Category,
@@ -301,7 +295,12 @@ impl Condition {
         // everything would mark a feed read; silently matching nothing is the
         // failure the user can see and fix.
         let regex = (op == Op::Regex)
-            .then(|| regex::RegexBuilder::new(&content).case_insensitive(true).build().ok())
+            .then(|| {
+                regex::RegexBuilder::new(&content)
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+            })
             .flatten();
         Condition {
             field,
@@ -348,9 +347,7 @@ impl Condition {
             Field::Status => unreachable!(),
         };
 
-        let positive = |op: Op| -> bool {
-            haystacks.iter().any(|h| self.holds(op, h))
-        };
+        let positive = |op: Op| -> bool { haystacks.iter().any(|h| self.holds(op, h)) };
 
         match self.op {
             Op::NotContains => !positive(Op::Contains),
@@ -413,7 +410,9 @@ impl Filter {
             Match::Every => true,
             // An "all conditions" filter with no conditions would otherwise
             // match everything, which is the destructive direction.
-            Match::All => !self.conditions.is_empty() && self.conditions.iter().all(|x| x.matches(c)),
+            Match::All => {
+                !self.conditions.is_empty() && self.conditions.iter().all(|x| x.matches(c))
+            }
             Match::Any => self.conditions.iter().any(|x| x.matches(c)),
         }
     }
@@ -568,29 +567,26 @@ impl Engine {
 /// Write `effects` onto an existing row.
 pub fn apply(tx: &Transaction<'_>, news_id: i64, eff: &Effects) -> rusqlite::Result<()> {
     if eff.mark_read {
-        tx.execute(
-            "UPDATE news SET read = 1, new = 0 WHERE id = ?1",
-            [news_id],
-        )?;
+        tx.prepare_cached("UPDATE news SET read = 1, new = 0 WHERE id = ?1")?
+            .execute([news_id])?;
     }
     if eff.star {
-        tx.execute("UPDATE news SET starred = 1 WHERE id = ?1", [news_id])?;
+        tx.prepare_cached("UPDATE news SET starred = 1 WHERE id = ?1")?
+            .execute([news_id])?;
     }
     if eff.delete {
-        tx.execute(
-            "UPDATE news SET deleted = 1, delete_date = ?2 WHERE id = ?1",
-            params![news_id, now_iso()],
-        )?;
+        tx.prepare_cached("UPDATE news SET deleted = 1, delete_date = ?2 WHERE id = ?1")?
+            .execute(params![news_id, now_iso()])?;
     }
     // Only labels that exist. `OR IGNORE` does not cover a foreign-key
     // failure, and one filter naming a deleted label rolled back the whole
     // feed's update, on every poll.
     for label in &eff.labels {
-        tx.execute(
+        tx.prepare_cached(
             "INSERT OR IGNORE INTO news_labels (news_id, label_id)
              SELECT ?1, id FROM labels WHERE id = ?2",
-            params![news_id, label],
-        )?;
+        )?
+        .execute(params![news_id, label])?;
     }
     Ok(())
 }

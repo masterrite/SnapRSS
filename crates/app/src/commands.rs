@@ -47,6 +47,12 @@ impl From<DbError> for CommandError {
     }
 }
 
+impl From<rusqlite::Error> for CommandError {
+    fn from(e: rusqlite::Error) -> Self {
+        DbError::from(e).into()
+    }
+}
+
 impl Serialize for CommandError {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&self.to_string())
@@ -190,13 +196,22 @@ pub async fn news_list(
         // in any letter case and any script.
         for word in q.split_whitespace().take(8) {
             let word = word.to_lowercase();
-            let escaped = word.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+            let escaped = word
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
             params.push(format!("%{escaped}%").into());
             let n = params.len();
             // SQLite's LIKE already ignores case for A to Z, and does it far
             // faster; the lower-casing that covers every script is only
             // needed for words with other letters in them.
-            let fold = |col: &str| if word.is_ascii() { col.to_string() } else { format!("snap_lower({col})") };
+            let fold = |col: &str| {
+                if word.is_ascii() {
+                    col.to_string()
+                } else {
+                    format!("snap_lower({col})")
+                }
+            };
             search_sql.push_str(&format!(
                 " AND ({} LIKE ?{n} ESCAPE '\\' OR {} LIKE ?{n} ESCAPE '\\' OR {} LIKE ?{n} ESCAPE '\\')",
                 fold("news.title"),
@@ -220,7 +235,7 @@ pub async fn news_list(
          LIMIT {limit} OFFSET {offset}"
     );
 
-    let mut stmt = db.conn().prepare(&sql).map_err(DbError::from)?;
+    let mut stmt = db.conn().prepare(&sql)?;
     let map = |r: &rusqlite::Row<'_>| {
         Ok(ListItem {
             id: r.get(0)?,
@@ -241,10 +256,8 @@ pub async fn news_list(
         })
     };
     let mut rows: Vec<ListItem> = stmt
-        .query_map(rusqlite::params_from_iter(params), map)
-        .map_err(DbError::from)?
-        .collect::<Result<_, _>>()
-        .map_err(DbError::from)?;
+        .query_map(rusqlite::params_from_iter(params), map)?
+        .collect::<Result<_, _>>()?;
 
     // Labels in one query rather than one per row. The list is capped at a few
     // thousand rows, so loading the whole join for the visible feed and
@@ -253,13 +266,10 @@ pub async fn news_list(
         let mut by_news: HashMap<i64, Vec<i64>> = HashMap::new();
         let mut stmt = db
             .conn()
-            .prepare("SELECT news_id, label_id FROM news_labels")
-            .map_err(DbError::from)?;
-        let pairs = stmt
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
-            .map_err(DbError::from)?;
+            .prepare("SELECT news_id, label_id FROM news_labels")?;
+        let pairs = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
         for p in pairs {
-            let (n, l) = p.map_err(DbError::from)?;
+            let (n, l) = p?;
             by_news.entry(n).or_default().push(l);
         }
         for row in &mut rows {
@@ -394,9 +404,8 @@ pub async fn article(
 
     let row = {
         let db = state.db.lock().await;
-        db.conn()
-            .query_row(
-                "SELECT news.feed_id, COALESCE(feeds.text, feeds.title, ''),
+        db.conn().query_row(
+            "SELECT news.feed_id, COALESCE(feeds.text, feeds.title, ''),
                         COALESCE(news.title, '(untitled)'), news.author_name,
                         COALESCE(news.published, news.received), news.link_href,
                         news.description, news.content, news.article_html,
@@ -404,25 +413,24 @@ pub async fn article(
                         COALESCE(NULLIF(feeds.html_url, ''), feeds.xml_url)
                  FROM news JOIN feeds ON feeds.id = news.feed_id
                  WHERE news.id = ?1",
-                [id],
-                |r| {
-                    Ok(Row {
-                        feed_id: r.get(0)?,
-                        feed_title: r.get(1)?,
-                        title: r.get(2)?,
-                        author: r.get(3)?,
-                        published: r.get(4)?,
-                        link: r.get(5)?,
-                        description: r.get(6)?,
-                        content: r.get(7)?,
-                        cached: r.get(8)?,
-                        starred: r.get::<_, i64>(9)? != 0,
-                        mode: ReadingMode::from_i64(r.get(10)?),
-                        feed_site: r.get(11)?,
-                    })
-                },
-            )
-            .map_err(DbError::from)?
+            [id],
+            |r| {
+                Ok(Row {
+                    feed_id: r.get(0)?,
+                    feed_title: r.get(1)?,
+                    title: r.get(2)?,
+                    author: r.get(3)?,
+                    published: r.get(4)?,
+                    link: r.get(5)?,
+                    description: r.get(6)?,
+                    content: r.get(7)?,
+                    cached: r.get(8)?,
+                    starred: r.get::<_, i64>(9)? != 0,
+                    mode: ReadingMode::from_i64(r.get(10)?),
+                    feed_site: r.get(11)?,
+                })
+            },
+        )?
     };
     let _ = row.feed_id;
     // Relative image and link addresses in feed text resolve against the
@@ -435,7 +443,10 @@ pub async fn article(
     //    it too.
     if let Some(cached) = row.cached.filter(|h| !h.trim().is_empty()) {
         let summary = snaprss_article::sanitise_feed_html(
-            row.content.as_deref().or(row.description.as_deref()).unwrap_or(""),
+            row.content
+                .as_deref()
+                .or(row.description.as_deref())
+                .unwrap_or(""),
             base.as_deref(),
         );
         // The feed's own text, when it is the whole article with more of its
@@ -546,10 +557,7 @@ fn spawn_extraction(
         let done = |ok: bool| {
             EXTRACTING.lock().unwrap().remove(&id);
             use tauri::Emitter;
-            let _ = app.emit(
-                "article-ready",
-                serde_json::json!({ "id": id, "ok": ok }),
-            );
+            let _ = app.emit("article-ready", serde_json::json!({ "id": id, "ok": ok }));
         };
 
         // Only a web page is worth extracting. A link to an MP3 or a PDF was
@@ -568,7 +576,9 @@ fn spawn_extraction(
                 .ok()
                 .flatten();
 
-        let Some(a) = extracted else { return done(false) };
+        let Some(a) = extracted else {
+            return done(false);
+        };
 
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         {
@@ -592,7 +602,10 @@ async fn fetch_page(http: &reqwest::Client, link: &str) -> Option<String> {
     // formats, and a site that negotiates on it answered with XML.
     let mut resp = http
         .get(link)
-        .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
+        .header(
+            reqwest::header::ACCEPT,
+            "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5",
+        )
         .send()
         .await
         .ok()
@@ -610,7 +623,11 @@ async fn fetch_page(http: &reqwest::Client, link: &str) -> Option<String> {
         })
         // No Content-Type at all: let readability decide.
         .unwrap_or(true);
-    if !html || resp.content_length().is_some_and(|n| n as usize > MAX_PAGE_BYTES) {
+    if !html
+        || resp
+            .content_length()
+            .is_some_and(|n| n as usize > MAX_PAGE_BYTES)
+    {
         return None;
     }
     let mut bytes = Vec::new();
@@ -620,7 +637,10 @@ async fn fetch_page(http: &reqwest::Client, link: &str) -> Option<String> {
             return None;
         }
     }
-    Some(snaprss_article::decode_html(&bytes, content_type.as_deref()))
+    Some(snaprss_article::decode_html(
+        &bytes,
+        content_type.as_deref(),
+    ))
 }
 
 /// Articles currently being extracted, so a burst of clicks does not start a
@@ -642,17 +662,14 @@ pub async fn counts(app: tauri::AppHandle, state: State<'_, AppState>) -> Res<Co
 
 pub async fn read_counts(state: &AppState) -> Res<Counts> {
     let db = state.db.lock().await;
-    let (unread, total, starred) = db
-        .conn()
-        .query_row(
-            "SELECT
+    let (unread, total, starred) = db.conn().query_row(
+        "SELECT
                (SELECT COUNT(*) FROM news WHERE read = 0 AND deleted = 0),
                (SELECT COUNT(*) FROM news WHERE deleted = 0),
                (SELECT COUNT(*) FROM news WHERE starred = 1 AND deleted = 0)",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .map_err(DbError::from)?;
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
     Ok(Counts {
         unread,
         total,
@@ -662,24 +679,34 @@ pub async fn read_counts(state: &AppState) -> Res<Counts> {
 
 // -------------------------------------------------------------------- writing
 
+/// Run one statement once per row of parameters, prepared once, in one
+/// transaction.
+fn exec_each<P: rusqlite::Params>(
+    db: &mut Db,
+    sql: &str,
+    rows: impl IntoIterator<Item = P>,
+) -> rusqlite::Result<()> {
+    let tx = db.conn_mut().transaction()?;
+    {
+        let mut stmt = tx.prepare(sql)?;
+        for row in rows {
+            stmt.execute(row)?;
+        }
+    }
+    tx.commit()
+}
+
 #[tauri::command]
 pub async fn set_read(state: State<'_, AppState>, ids: Vec<i64>, read: bool) -> Res<()> {
     if ids.is_empty() {
         return Ok(());
     }
     let mut db = state.db.lock().await;
-    {
-        let tx = db.conn_mut().transaction().map_err(DbError::from)?;
-        {
-            let mut upd = tx
-                .prepare("UPDATE news SET read = ?1, new = 0 WHERE id = ?2")
-                .map_err(DbError::from)?;
-            for id in &ids {
-                upd.execute(rusqlite::params![read as i64, id]).map_err(DbError::from)?;
-            }
-        }
-        tx.commit().map_err(DbError::from)?;
-    }
+    exec_each(
+        &mut db,
+        "UPDATE news SET read = ?1, new = 0 WHERE id = ?2",
+        ids.iter().map(|id| (read, id)),
+    )?;
     db.recompute_counters_for_news(&ids)?;
     Ok(())
 }
@@ -690,15 +717,11 @@ pub async fn set_starred(state: State<'_, AppState>, ids: Vec<i64>, starred: boo
         return Ok(());
     }
     let mut db = state.db.lock().await;
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
-    for id in &ids {
-        tx.execute(
-            "UPDATE news SET starred = ?1 WHERE id = ?2",
-            rusqlite::params![starred as i64, id],
-        )
-        .map_err(DbError::from)?;
-    }
-    tx.commit().map_err(DbError::from)?;
+    exec_each(
+        &mut db,
+        "UPDATE news SET starred = ?1 WHERE id = ?2",
+        ids.iter().map(|id| (starred, id)),
+    )?;
     Ok(())
 }
 
@@ -706,21 +729,16 @@ pub async fn set_starred(state: State<'_, AppState>, ids: Vec<i64>, starred: boo
 #[tauri::command]
 pub async fn set_deleted(state: State<'_, AppState>, ids: Vec<i64>, deleted: bool) -> Res<()> {
     let mut db = state.db.lock().await;
-    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    {
-        let tx = db.conn_mut().transaction().map_err(DbError::from)?;
-        for id in &ids {
-            tx.execute(
-                // deleted = 2 is what emptying Deleted leaves behind: a stub
-                // kept only so the article is not downloaded again. Undoing a
-                // delete after that brought the stubs back as blank articles.
-                "UPDATE news SET deleted = ?1, delete_date = ?2 WHERE id = ?3 AND deleted <> 2",
-                rusqlite::params![deleted as i64, if deleted { Some(&now) } else { None }, id],
-            )
-            .map_err(DbError::from)?;
-        }
-        tx.commit().map_err(DbError::from)?;
-    }
+    let now =
+        deleted.then(|| chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    // deleted = 2 is what emptying Deleted leaves behind: a stub kept only so
+    // the article is not downloaded again. Undoing a delete after that
+    // brought the stubs back as blank articles.
+    exec_each(
+        &mut db,
+        "UPDATE news SET deleted = ?1, delete_date = ?2 WHERE id = ?3 AND deleted <> 2",
+        ids.iter().map(|id| (deleted, &now, id)),
+    )?;
     db.recompute_counters_for_news(&ids)?;
     Ok(())
 }
@@ -733,25 +751,22 @@ pub async fn set_deleted(state: State<'_, AppState>, ids: Vec<i64>, deleted: boo
 pub async fn mark_scope_read(state: State<'_, AppState>, scope: String) -> Res<Vec<i64>> {
     let (where_sql, param) = scope_filter(&scope)?;
     let mut db = state.db.lock().await;
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
+    let tx = db.conn_mut().transaction()?;
     let ids: Vec<i64> = {
         let sql = format!("SELECT news.id FROM news WHERE {where_sql} AND news.read = 0");
-        let mut stmt = tx.prepare(&sql).map_err(DbError::from)?;
+        let mut stmt = tx.prepare(&sql)?;
         let params: Vec<i64> = param.into_iter().collect();
-        let rows = stmt
-            .query_map(rusqlite::params_from_iter(params), |r| r.get(0))
-            .map_err(DbError::from)?;
-        rows.collect::<Result<_, _>>().map_err(DbError::from)?
+        let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| r.get(0))?;
+        rows.collect::<Result<_, _>>()?
     };
     // One statement over the same selection, not one per article: marking
     // 100,000 articles one by one took seconds.
     {
         let sql = format!("UPDATE news SET read = 1, new = 0 WHERE {where_sql} AND news.read = 0");
         let params: Vec<i64> = param.into_iter().collect();
-        tx.execute(&sql, rusqlite::params_from_iter(params))
-            .map_err(DbError::from)?;
+        tx.execute(&sql, rusqlite::params_from_iter(params))?;
     }
-    tx.commit().map_err(DbError::from)?;
+    tx.commit()?;
     if ids.len() > 1000 {
         db.recompute_counters()?;
     } else {
@@ -775,9 +790,12 @@ pub struct FoundFeed {
 #[tauri::command]
 pub async fn discover_feed(state: State<'_, AppState>, address: String) -> Res<Vec<FoundFeed>> {
     let url = snaprss_fetch::discover::normalise(&address);
-    let parsed = url::Url::parse(&url).map_err(|e| CommandError::Invalid(format!("not a web address: {e}")))?;
+    let parsed = url::Url::parse(&url)
+        .map_err(|e| CommandError::Invalid(format!("not a web address: {e}")))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(CommandError::Invalid("only http and https feeds are supported".into()));
+        return Err(CommandError::Invalid(
+            "only http and https feeds are supported".into(),
+        ));
     }
     let found = snaprss_fetch::discover::discover(&state.http, &state.fetch_cfg, &url)
         .await
@@ -785,10 +803,8 @@ pub async fn discover_feed(state: State<'_, AppState>, address: String) -> Res<V
     let db = state.db.lock().await;
     let have: Vec<url::Url> = db
         .conn()
-        .prepare("SELECT xml_url FROM feeds WHERE kind = 1 AND xml_url IS NOT NULL")
-        .map_err(DbError::from)?
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(DbError::from)?
+        .prepare("SELECT xml_url FROM feeds WHERE kind = 1 AND xml_url IS NOT NULL")?
+        .query_map([], |r| r.get::<_, String>(0))?
         .filter_map(Result::ok)
         .filter_map(|u| url::Url::parse(u.trim()).ok())
         .collect();
@@ -796,7 +812,11 @@ pub async fn discover_feed(state: State<'_, AppState>, address: String) -> Res<V
         .into_iter()
         .map(|f| {
             let subscribed = url::Url::parse(&f.url).is_ok_and(|u| have.contains(&u));
-            FoundFeed { url: f.url, title: f.title, subscribed }
+            FoundFeed {
+                url: f.url,
+                title: f.title,
+                subscribed,
+            }
         })
         .collect())
 }
@@ -817,14 +837,11 @@ pub async fn add_feed(state: State<'_, AppState>, url: String, parent_id: Option
     let existing: Option<i64> = {
         let mut stmt = db
             .conn()
-            .prepare("SELECT id, xml_url FROM feeds WHERE kind = 1 AND xml_url IS NOT NULL")
-            .map_err(DbError::from)?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-            .map_err(DbError::from)?;
+            .prepare("SELECT id, xml_url FROM feeds WHERE kind = 1 AND xml_url IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
         let mut hit = None;
         for row in rows {
-            let (id, u) = row.map_err(DbError::from)?;
+            let (id, u) = row?;
             if url::Url::parse(u.trim()).is_ok_and(|u| u == parsed) {
                 hit = Some(id);
                 break;
@@ -852,61 +869,53 @@ pub async fn add_feed(state: State<'_, AppState>, url: String, parent_id: Option
         ReadingMode::FullArticle
     };
 
-    db.conn()
-        .execute(
-            "INSERT INTO feeds (kind, parent_id, row_to_parent, text, xml_url, created, reading_mode)
+    db.conn().execute(
+        "INSERT INTO feeds (kind, parent_id, row_to_parent, text, xml_url, created, reading_mode)
              VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)",
-            rusqlite::params![
-                parent_id,
-                next_row(&db, parent_id)?,
-                parsed.host_str().unwrap_or("New feed"),
-                parsed.as_str(),
-                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                mode.as_i64(),
-            ],
-        )
-        .map_err(DbError::from)?;
+        rusqlite::params![
+            parent_id,
+            next_row(&db, parent_id)?,
+            parsed.host_str().unwrap_or("New feed"),
+            parsed.as_str(),
+            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            mode.as_i64(),
+        ],
+    )?;
     Ok(db.conn().last_insert_rowid())
 }
 
 /// The position after the last child of `parent`, so something new goes at
 /// the end. Inserting at 0 put it second, after whatever already had 0.
 fn next_row(db: &Db, parent: Option<i64>) -> Res<i64> {
-    Ok(db
-        .conn()
-        .query_row(
-            "SELECT COALESCE(MAX(row_to_parent), -1) + 1 FROM feeds WHERE parent_id IS ?1",
-            [parent],
-            |r| r.get(0),
-        )
-        .map_err(DbError::from)?)
+    Ok(db.conn().query_row(
+        "SELECT COALESCE(MAX(row_to_parent), -1) + 1 FROM feeds WHERE parent_id IS ?1",
+        [parent],
+        |r| r.get(0),
+    )?)
 }
 
 #[tauri::command]
 pub async fn remove_feed(state: State<'_, AppState>, id: i64) -> Res<()> {
     let mut db = state.db.lock().await;
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
+    let tx = db.conn_mut().transaction()?;
     let gone: std::collections::HashSet<i64> = {
-        let mut stmt = tx
-            .prepare(
-                "WITH RECURSIVE sub(id) AS (
+        let mut stmt = tx.prepare(
+            "WITH RECURSIVE sub(id) AS (
                      SELECT id FROM feeds WHERE id = ?1
                      UNION ALL
                      SELECT f.id FROM feeds f JOIN sub ON f.parent_id = sub.id
                  ) SELECT id FROM sub",
-            )
-            .map_err(DbError::from)?;
-        let rows = stmt.query_map([id], |r| r.get(0)).map_err(DbError::from)?;
-        rows.collect::<Result<_, _>>().map_err(DbError::from)?
+        )?;
+        let rows = stmt.query_map([id], |r| r.get(0))?;
+        rows.collect::<Result<_, _>>()?
     };
     // Filters name feeds by id, and SQLite hands a deleted feed's id to the
     // next one added. Left in place, a filter aimed at the removed feed would
     // start acting on whatever was subscribed next.
     snaprss_core::filters::forget_feeds(&tx, &gone)?;
     // ON DELETE CASCADE takes the articles and any child nodes with it.
-    tx.execute("DELETE FROM feeds WHERE id = ?1", [id])
-        .map_err(DbError::from)?;
-    tx.commit().map_err(DbError::from)?;
+    tx.execute("DELETE FROM feeds WHERE id = ?1", [id])?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -917,12 +926,10 @@ pub async fn rename_node(state: State<'_, AppState>, id: i64, name: String) -> R
         return Err(CommandError::Invalid("name cannot be empty".into()));
     }
     let db = state.db.lock().await;
-    db.conn()
-        .execute(
-            "UPDATE feeds SET text = ?1 WHERE id = ?2",
-            rusqlite::params![name, id],
-        )
-        .map_err(DbError::from)?;
+    db.conn().execute(
+        "UPDATE feeds SET text = ?1 WHERE id = ?2",
+        rusqlite::params![name, id],
+    )?;
     Ok(())
 }
 
@@ -933,13 +940,11 @@ pub async fn add_folder(
     parent_id: Option<i64>,
 ) -> Res<i64> {
     let db = state.db.lock().await;
-    db.conn()
-        .execute(
-            "INSERT INTO feeds (kind, parent_id, row_to_parent, text, xml_url)
+    db.conn().execute(
+        "INSERT INTO feeds (kind, parent_id, row_to_parent, text, xml_url)
              VALUES (0, ?1, ?2, ?3, '')",
-            rusqlite::params![parent_id, next_row(&db, parent_id)?, name.trim()],
-        )
-        .map_err(DbError::from)?;
+        rusqlite::params![parent_id, next_row(&db, parent_id)?, name.trim()],
+    )?;
     Ok(db.conn().last_insert_rowid())
 }
 
@@ -955,12 +960,10 @@ pub async fn set_reading_mode(
         ReadingMode::FullArticle
     };
     let db = state.db.lock().await;
-    db.conn()
-        .execute(
-            "UPDATE feeds SET reading_mode = ?1 WHERE id = ?2",
-            rusqlite::params![mode.as_i64(), id],
-        )
-        .map_err(DbError::from)?;
+    db.conn().execute(
+        "UPDATE feeds SET reading_mode = ?1 WHERE id = ?2",
+        rusqlite::params![mode.as_i64(), id],
+    )?;
     Ok(())
 }
 
@@ -1048,13 +1051,9 @@ pub async fn update_all(app: tauri::AppHandle, state: State<'_, AppState>) -> Re
     emit_progress(&app, 0, total, "", true);
 
     let handle = app.clone();
-    let fetched = snaprss_fetch::fetch_all(
-        &state.http,
-        &state.fetch_cfg,
-        feeds,
-        6,
-        move |p| emit_progress(&handle, p.done, p.total, &p.title, p.ok),
-    )
+    let fetched = snaprss_fetch::fetch_all(&state.http, &state.fetch_cfg, feeds, 6, move |p| {
+        emit_progress(&handle, p.done, p.total, &p.title, p.ok)
+    })
     .await;
 
     let mut db = state.db.lock().await;
@@ -1076,13 +1075,15 @@ fn emit_progress(app: &tauri::AppHandle, done: usize, total: usize, title: &str,
 /// updates every feed inside it, at any depth; passing a folder used to fail,
 /// because a folder has no URL to fetch.
 #[tauri::command]
-pub async fn update_feed_now(app: tauri::AppHandle, state: State<'_, AppState>, id: i64) -> Res<UpdateResult> {
+pub async fn update_feed_now(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+) -> Res<UpdateResult> {
     let feeds: Vec<snaprss_fetch::DueFeed> = {
         let db = state.db.lock().await;
-        let mut stmt = db
-            .conn()
-            .prepare(
-                "WITH RECURSIVE sub(id) AS (
+        let mut stmt = db.conn().prepare(
+            "WITH RECURSIVE sub(id) AS (
                      SELECT id FROM feeds WHERE id = ?1
                      UNION ALL
                      SELECT f.id FROM feeds f JOIN sub ON f.parent_id = sub.id
@@ -1092,21 +1093,18 @@ pub async fn update_feed_now(app: tauri::AppHandle, state: State<'_, AppState>, 
                  FROM feeds
                  WHERE id IN (SELECT id FROM sub) AND kind = 1
                    AND xml_url IS NOT NULL AND xml_url <> ''",
-            )
-            .map_err(DbError::from)?;
-        let rows = stmt
-            .query_map([id], |r| {
-                Ok(snaprss_fetch::DueFeed {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    xml_url: r.get(2)?,
-                    etag: r.get(3)?,
-                    last_modified: r.get(4)?,
-                    credentials: None,
-                })
+        )?;
+        let rows = stmt.query_map([id], |r| {
+            Ok(snaprss_fetch::DueFeed {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                xml_url: r.get(2)?,
+                etag: r.get(3)?,
+                last_modified: r.get(4)?,
+                credentials: None,
             })
-            .map_err(DbError::from)?;
-        let mut feeds: Vec<_> = rows.collect::<Result<_, _>>().map_err(DbError::from)?;
+        })?;
+        let mut feeds: Vec<_> = rows.collect::<Result<_, _>>()?;
         snaprss_fetch::schedule::attach_credentials(&db, &mut feeds)?;
         feeds
     };
@@ -1115,8 +1113,7 @@ pub async fn update_feed_now(app: tauri::AppHandle, state: State<'_, AppState>, 
     }
 
     // Same reason as update_all: fetch first, then take the lock.
-    let fetched =
-        snaprss_fetch::fetch_all(&state.http, &state.fetch_cfg, feeds, 6, |_| {}).await;
+    let fetched = snaprss_fetch::fetch_all(&state.http, &state.fetch_cfg, feeds, 6, |_| {}).await;
 
     let mut db = state.db.lock().await;
     let summary = snaprss_fetch::apply_fetched(&mut db, fetched)?;
@@ -1171,14 +1168,11 @@ pub async fn export_opml(state: State<'_, AppState>, path: String) -> Res<usize>
     let db = state.db.lock().await;
     snaprss_core::import::export_opml_to_file(&db, &path)
         .map_err(|e| CommandError::Invalid(e.to_string()))?;
-    let n: i64 = db
-        .conn()
-        .query_row(
-            "SELECT COUNT(*) FROM feeds WHERE kind = 1 AND xml_url <> ''",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(DbError::from)?;
+    let n: i64 = db.conn().query_row(
+        "SELECT COUNT(*) FROM feeds WHERE kind = 1 AND xml_url <> ''",
+        [],
+        |r| r.get(0),
+    )?;
     Ok(n as usize)
 }
 
@@ -1192,26 +1186,20 @@ pub async fn get_settings(state: State<'_, AppState>) -> Res<HashMap<String, Str
     let db = state.db.lock().await;
     let mut stmt = db
         .conn()
-        .prepare("SELECT key, value FROM settings WHERE key NOT LIKE '\\_%' ESCAPE '\\'")
-        .map_err(DbError::from)?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(DbError::from)?;
+        .prepare("SELECT key, value FROM settings WHERE key NOT LIKE '\\_%' ESCAPE '\\'")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut out = HashMap::new();
     for row in rows {
-        let (k, v) = row.map_err(DbError::from)?;
+        let (k, v) = row?;
         out.insert(k, v);
     }
     Ok(out)
 }
 
 #[tauri::command]
-pub async fn set_settings(
-    state: State<'_, AppState>,
-    values: HashMap<String, String>,
-) -> Res<()> {
+pub async fn set_settings(state: State<'_, AppState>, values: HashMap<String, String>) -> Res<()> {
     let mut db = state.db.lock().await;
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
+    let tx = db.conn_mut().transaction()?;
     for (k, v) in values {
         // `window.*` belongs to the window, which writes it as it changes;
         // the Settings sheet holds a copy from when it opened, and saving
@@ -1223,10 +1211,9 @@ pub async fn set_settings(
             "INSERT INTO settings(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             rusqlite::params![k, v],
-        )
-        .map_err(DbError::from)?;
+        )?;
     }
-    tx.commit().map_err(DbError::from)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -1254,7 +1241,10 @@ pub async fn purge_deleted(
     older_than_days: Option<i64>,
 ) -> Res<snaprss_core::cleanup::CleanupReport> {
     let mut db = state.db.lock().await;
-    Ok(snaprss_core::cleanup::purge_deleted(&mut db, older_than_days)?)
+    Ok(snaprss_core::cleanup::purge_deleted(
+        &mut db,
+        older_than_days,
+    )?)
 }
 
 #[tauri::command]
@@ -1277,7 +1267,9 @@ pub async fn backup_db(state: State<'_, AppState>, path: String) -> Res<i64> {
     db.conn()
         .backup(rusqlite::DatabaseName::Main, &path, None)
         .map_err(|e| CommandError::Invalid(format!("backup failed: {e}")))?;
-    Ok(std::fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0))
+    Ok(std::fs::metadata(&path)
+        .map(|m| m.len() as i64)
+        .unwrap_or(0))
 }
 
 // ------------------------------------------------------------- feed settings
@@ -1327,10 +1319,8 @@ pub struct FeedSettings {
 #[tauri::command]
 pub async fn feed_settings(state: State<'_, AppState>, id: i64) -> Res<FeedSettings> {
     let db = state.db.lock().await;
-    let s = db
-        .conn()
-        .query_row(
-            "SELECT id, COALESCE(text, title, 'Untitled'), xml_url, html_url,
+    let s = db.conn().query_row(
+        "SELECT id, COALESCE(text, title, 'Untitled'), xml_url, html_url,
                     reading_mode, load_images, save_offline, show_notification,
                     disable_update, layout_direction,
                     update_interval_enable, update_interval, update_interval_type,
@@ -1340,41 +1330,40 @@ pub async fn feed_settings(state: State<'_, AppState>, id: i64) -> Res<FeedSetti
                     never_delete_labeled, status, updated,
                     (SELECT COUNT(*) FROM news WHERE news.feed_id = feeds.id AND deleted = 0)
              FROM feeds WHERE id = ?1",
-            [id],
-            |r| {
-                Ok(FeedSettings {
-                    id: r.get(0)?,
-                    title: r.get(1)?,
-                    xml_url: r.get(2)?,
-                    html_url: r.get(3)?,
-                    description_only: r.get::<_, i64>(4)? == 1,
-                    load_images: r.get::<_, i64>(5)? != 0,
-                    save_offline: r.get::<_, i64>(6)? != 0,
-                    show_notification: r.get::<_, i64>(7)? != 0,
-                    disable_update: r.get::<_, i64>(8)? != 0,
-                    layout_direction: r.get(9)?,
-                    update_interval_enable: r.get::<_, i64>(10)? != 0,
-                    update_interval: r.get(11)?,
-                    update_interval_type: r.get(12)?,
-                    duplicate_news_mode: r.get::<_, i64>(13)? != 0,
-                    max_to_keep_enable: r.get::<_, i64>(14)? != 0,
-                    max_to_keep: r.get(15)?,
-                    max_age_enable: r.get::<_, i64>(16)? != 0,
-                    max_age_days: r.get(17)?,
-                    delete_read: r.get::<_, i64>(18)? != 0,
-                    never_delete_unread: r.get::<_, i64>(19)? != 0,
-                    never_delete_starred: r.get::<_, i64>(20)? != 0,
-                    never_delete_labeled: r.get::<_, i64>(21)? != 0,
-                    sign_in_user: None,
-                    has_password: false,
-                    sign_in_password: None,
-                    status: r.get(22)?,
-                    updated: r.get(23)?,
-                    article_count: r.get(24)?,
-                })
-            },
-        )
-        .map_err(DbError::from)?;
+        [id],
+        |r| {
+            Ok(FeedSettings {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                xml_url: r.get(2)?,
+                html_url: r.get(3)?,
+                description_only: r.get::<_, i64>(4)? == 1,
+                load_images: r.get::<_, i64>(5)? != 0,
+                save_offline: r.get::<_, i64>(6)? != 0,
+                show_notification: r.get::<_, i64>(7)? != 0,
+                disable_update: r.get::<_, i64>(8)? != 0,
+                layout_direction: r.get(9)?,
+                update_interval_enable: r.get::<_, i64>(10)? != 0,
+                update_interval: r.get(11)?,
+                update_interval_type: r.get(12)?,
+                duplicate_news_mode: r.get::<_, i64>(13)? != 0,
+                max_to_keep_enable: r.get::<_, i64>(14)? != 0,
+                max_to_keep: r.get(15)?,
+                max_age_enable: r.get::<_, i64>(16)? != 0,
+                max_age_days: r.get(17)?,
+                delete_read: r.get::<_, i64>(18)? != 0,
+                never_delete_unread: r.get::<_, i64>(19)? != 0,
+                never_delete_starred: r.get::<_, i64>(20)? != 0,
+                never_delete_labeled: r.get::<_, i64>(21)? != 0,
+                sign_in_user: None,
+                has_password: false,
+                sign_in_password: None,
+                status: r.get(22)?,
+                updated: r.get(23)?,
+                article_count: r.get(24)?,
+            })
+        },
+    )?;
     let mut s = s;
     if let Some(c) = db.feed_credentials(id)? {
         s.has_password = !c.password.is_empty();
@@ -1390,9 +1379,8 @@ pub async fn save_feed_settings(state: State<'_, AppState>, s: FeedSettings) -> 
         return Err(CommandError::Invalid("name cannot be empty".into()));
     }
     let db = state.db.lock().await;
-    db.conn()
-        .execute(
-            "UPDATE feeds SET
+    db.conn().execute(
+        "UPDATE feeds SET
                 text = ?1, reading_mode = ?2, load_images = ?3, save_offline = ?4,
                 show_notification = ?5, disable_update = ?6, layout_direction = ?7,
                 update_interval_enable = ?8, update_interval = ?9, update_interval_type = ?10,
@@ -1402,30 +1390,29 @@ pub async fn save_feed_settings(state: State<'_, AppState>, s: FeedSettings) -> 
                 delete_read = ?16, never_delete_unread = ?17,
                 never_delete_starred = ?18, never_delete_labeled = ?19
              WHERE id = ?20",
-            rusqlite::params![
-                title,
-                s.description_only as i64,
-                s.load_images as i64,
-                s.save_offline as i64,
-                s.show_notification as i64,
-                s.disable_update as i64,
-                s.layout_direction,
-                s.update_interval_enable as i64,
-                s.update_interval,
-                s.update_interval_type,
-                s.duplicate_news_mode as i64,
-                s.max_to_keep_enable as i64,
-                s.max_to_keep,
-                s.max_age_enable as i64,
-                s.max_age_days,
-                s.delete_read as i64,
-                s.never_delete_unread as i64,
-                s.never_delete_starred as i64,
-                s.never_delete_labeled as i64,
-                s.id,
-            ],
-        )
-        .map_err(DbError::from)?;
+        rusqlite::params![
+            title,
+            s.description_only as i64,
+            s.load_images as i64,
+            s.save_offline as i64,
+            s.show_notification as i64,
+            s.disable_update as i64,
+            s.layout_direction,
+            s.update_interval_enable as i64,
+            s.update_interval,
+            s.update_interval_type,
+            s.duplicate_news_mode as i64,
+            s.max_to_keep_enable as i64,
+            s.max_to_keep,
+            s.max_age_enable as i64,
+            s.max_age_days,
+            s.delete_read as i64,
+            s.never_delete_unread as i64,
+            s.never_delete_starred as i64,
+            s.never_delete_labeled as i64,
+            s.id,
+        ],
+    )?;
     // An empty user name signs the feed out; a blank password keeps the
     // saved one.
     if let Some(user) = s.sign_in_user.as_deref() {
@@ -1443,10 +1430,8 @@ pub async fn apply_settings_to_folder(
     folder_id: Option<i64>,
 ) -> Res<usize> {
     let db = state.db.lock().await;
-    let n = db
-        .conn()
-        .execute(
-            "UPDATE feeds SET
+    let n = db.conn().execute(
+        "UPDATE feeds SET
                 reading_mode = (SELECT reading_mode FROM feeds WHERE id = ?1),
                 load_images = (SELECT load_images FROM feeds WHERE id = ?1),
                 save_offline = (SELECT save_offline FROM feeds WHERE id = ?1),
@@ -1468,9 +1453,8 @@ pub async fn apply_settings_to_folder(
                          UNION ALL
                          SELECT f.id FROM feeds f JOIN sub ON f.parent_id = sub.id
                      ) SELECT id FROM sub))",
-            rusqlite::params![from_id, folder_id],
-        )
-        .map_err(DbError::from)?;
+        rusqlite::params![from_id, folder_id],
+    )?;
     Ok(n)
 }
 
@@ -1489,30 +1473,23 @@ pub struct LabelRow {
 #[tauri::command]
 pub async fn labels(state: State<'_, AppState>) -> Res<Vec<LabelRow>> {
     let db = state.db.lock().await;
-    let mut stmt = db
-        .conn()
-        .prepare(
-            "SELECT l.id, l.name, l.color_bg, l.color_text,
+    let mut stmt = db.conn().prepare(
+        "SELECT l.id, l.name, l.color_bg, l.color_text,
                     (SELECT COUNT(*) FROM news_labels nl
                       JOIN news n ON n.id = nl.news_id
                       WHERE nl.label_id = l.id AND n.deleted = 0)
              FROM labels l ORDER BY l.num, l.id",
-        )
-        .map_err(DbError::from)?;
-    let rows = stmt
-        .query_map([], |r| {
-            Ok(LabelRow {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                color_bg: r.get(2)?,
-                color_text: r.get(3)?,
-                count: r.get(4)?,
-            })
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(LabelRow {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            color_bg: r.get(2)?,
+            color_text: r.get(3)?,
+            count: r.get(4)?,
         })
-        .map_err(DbError::from)?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(DbError::from)
-        .map_err(Into::into)
+    })?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
 
 // --------------------------------------------------------------------- labels
@@ -1560,22 +1537,18 @@ pub async fn save_label(state: State<'_, AppState>, draft: LabelDraft) -> Res<i6
     let db = state.db.lock().await;
     match draft.id {
         Some(id) => {
-            db.conn()
-                .execute(
-                    "UPDATE labels SET name = ?2, color_bg = ?3, color_text = ?4 WHERE id = ?1",
-                    rusqlite::params![id, name, bg, fg],
-                )
-                .map_err(DbError::from)?;
+            db.conn().execute(
+                "UPDATE labels SET name = ?2, color_bg = ?3, color_text = ?4 WHERE id = ?1",
+                rusqlite::params![id, name, bg, fg],
+            )?;
             Ok(id)
         }
         None => {
-            db.conn()
-                .execute(
-                    "INSERT INTO labels (name, color_bg, color_text, num)
+            db.conn().execute(
+                "INSERT INTO labels (name, color_bg, color_text, num)
                      VALUES (?1, ?2, ?3, (SELECT IFNULL(MAX(num), -1) + 1 FROM labels))",
-                    rusqlite::params![name, bg, fg],
-                )
-                .map_err(DbError::from)?;
+                rusqlite::params![name, bg, fg],
+            )?;
             Ok(db.conn().last_insert_rowid())
         }
     }
@@ -1584,18 +1557,16 @@ pub async fn save_label(state: State<'_, AppState>, draft: LabelDraft) -> Res<i6
 #[tauri::command]
 pub async fn delete_label(state: State<'_, AppState>, id: i64) -> Res<()> {
     let mut db = state.db.lock().await;
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
+    let tx = db.conn_mut().transaction()?;
     // news_labels cascades, so the articles keep everything except this tag.
-    tx.execute("DELETE FROM labels WHERE id = ?1", [id])
-        .map_err(DbError::from)?;
+    tx.execute("DELETE FROM labels WHERE id = ?1", [id])?;
     // A filter action that adds this label now points at nothing; left in
     // place it failed the insert of every article it matched.
     tx.execute(
         "DELETE FROM filter_actions WHERE action IN ('add_label', 'label', '3') AND TRIM(params) = ?1",
         [id.to_string()],
-    )
-    .map_err(DbError::from)?;
-    tx.commit().map_err(DbError::from)?;
+    )?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -1611,24 +1582,13 @@ pub async fn set_label(
     if ids.is_empty() {
         return Ok(());
     }
+    let sql = if on {
+        "INSERT OR IGNORE INTO news_labels (news_id, label_id) VALUES (?1, ?2)"
+    } else {
+        "DELETE FROM news_labels WHERE news_id = ?1 AND label_id = ?2"
+    };
     let mut db = state.db.lock().await;
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
-    for id in &ids {
-        if on {
-            tx.execute(
-                "INSERT OR IGNORE INTO news_labels (news_id, label_id) VALUES (?1, ?2)",
-                rusqlite::params![id, label_id],
-            )
-            .map_err(DbError::from)?;
-        } else {
-            tx.execute(
-                "DELETE FROM news_labels WHERE news_id = ?1 AND label_id = ?2",
-                rusqlite::params![id, label_id],
-            )
-            .map_err(DbError::from)?;
-        }
-    }
-    tx.commit().map_err(DbError::from)?;
+    exec_each(&mut db, sql, ids.iter().map(|id| (id, label_id)))?;
     Ok(())
 }
 
@@ -1639,30 +1599,22 @@ pub async fn clear_labels(state: State<'_, AppState>, ids: Vec<i64>) -> Res<()> 
         return Ok(());
     }
     let mut db = state.db.lock().await;
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
-    for id in &ids {
-        tx.execute("DELETE FROM news_labels WHERE news_id = ?1", [id])
-            .map_err(DbError::from)?;
-    }
-    tx.commit().map_err(DbError::from)?;
+    exec_each(
+        &mut db,
+        "DELETE FROM news_labels WHERE news_id = ?1",
+        ids.iter().map(|id| [id]),
+    )?;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn reorder_label(state: State<'_, AppState>, id: i64, delta: i64) -> Res<()> {
     let mut db = state.db.lock().await;
-    let order: Vec<i64> = {
-        let mut stmt = db
-            .conn()
-            .prepare("SELECT id FROM labels ORDER BY num, id")
-            .map_err(DbError::from)?;
-        let v = stmt
-            .query_map([], |r| r.get(0))
-            .map_err(DbError::from)?
-            .collect::<Result<Vec<i64>, _>>()
-            .map_err(DbError::from)?;
-        v
-    };
+    let mut order: Vec<i64> = db
+        .conn()
+        .prepare("SELECT id FROM labels ORDER BY num, id")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
     let Some(pos) = order.iter().position(|x| *x == id) else {
         return Ok(());
     };
@@ -1670,19 +1622,13 @@ pub async fn reorder_label(state: State<'_, AppState>, id: i64, delta: i64) -> R
     if target == pos {
         return Ok(());
     }
-    let mut order = order;
     let moved = order.remove(pos);
     order.insert(target, moved);
-
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
-    for (i, lid) in order.iter().enumerate() {
-        tx.execute(
-            "UPDATE labels SET num = ?2 WHERE id = ?1",
-            rusqlite::params![lid, i as i64],
-        )
-        .map_err(DbError::from)?;
-    }
-    tx.commit().map_err(DbError::from)?;
+    exec_each(
+        &mut db,
+        "UPDATE labels SET num = ?2 WHERE id = ?1",
+        order.iter().enumerate().map(|(i, lid)| (lid, i as i64)),
+    )?;
     Ok(())
 }
 
@@ -1935,21 +1881,20 @@ pub async fn move_node(
     let new_parent: Option<i64> = match (target, whereTo.as_str()) {
         (None, _) => None,
         (Some(t), "into") => {
-            let kind: i64 = db
-                .conn()
-                .query_row("SELECT kind FROM feeds WHERE id = ?1", [t], |r| r.get(0))
-                .map_err(DbError::from)?;
+            let kind: i64 =
+                db.conn()
+                    .query_row("SELECT kind FROM feeds WHERE id = ?1", [t], |r| r.get(0))?;
             if kind != NodeKind::Folder.as_i64() {
                 return Err(CommandError::Invalid("only folders can hold feeds".into()));
             }
             Some(t)
         }
-        (Some(t), _) => db
-            .conn()
-            .query_row("SELECT parent_id FROM feeds WHERE id = ?1", [t], |r| {
-                r.get(0)
-            })
-            .map_err(DbError::from)?,
+        (Some(t), _) => {
+            db.conn()
+                .query_row("SELECT parent_id FROM feeds WHERE id = ?1", [t], |r| {
+                    r.get(0)
+                })?
+        }
     };
 
     if Some(id) == new_parent {
@@ -1967,18 +1912,13 @@ pub async fn move_node(
     }
 
     let siblings: Vec<i64> = {
-        let mut stmt = db
-            .conn()
-            .prepare(
-                "SELECT id FROM feeds WHERE parent_id IS ?1 AND id <> ?2
+        let mut stmt = db.conn().prepare(
+            "SELECT id FROM feeds WHERE parent_id IS ?1 AND id <> ?2
                  ORDER BY row_to_parent, id",
-            )
-            .map_err(DbError::from)?;
+        )?;
         let v = stmt
-            .query_map(rusqlite::params![new_parent, id], |r| r.get(0))
-            .map_err(DbError::from)?
-            .collect::<Result<Vec<i64>, _>>()
-            .map_err(DbError::from)?;
+            .query_map(rusqlite::params![new_parent, id], |r| r.get(0))?
+            .collect::<Result<Vec<i64>, _>>()?;
         v
     };
 
@@ -1994,20 +1934,18 @@ pub async fn move_node(
     };
     order.insert(at.min(order.len()), id);
 
-    let tx = db.conn_mut().transaction().map_err(DbError::from)?;
+    let tx = db.conn_mut().transaction()?;
     tx.execute(
         "UPDATE feeds SET parent_id = ?2 WHERE id = ?1",
-        rusqlite::params![id, new_parent],
-    )
-    .map_err(DbError::from)?;
-    for (i, nid) in order.iter().enumerate() {
-        tx.execute(
-            "UPDATE feeds SET row_to_parent = ?2 WHERE id = ?1",
-            rusqlite::params![nid, i as i64],
-        )
-        .map_err(DbError::from)?;
+        (id, new_parent),
+    )?;
+    {
+        let mut stmt = tx.prepare("UPDATE feeds SET row_to_parent = ?2 WHERE id = ?1")?;
+        for (i, nid) in order.iter().enumerate() {
+            stmt.execute((nid, i as i64))?;
+        }
     }
-    tx.commit().map_err(DbError::from)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -2024,12 +1962,10 @@ fn is_descendant(db: &Db, candidate: i64, ancestor: i64) -> Res<bool> {
             .conn()
             .query_row("SELECT parent_id FROM feeds WHERE id = ?1", [c], |r| {
                 r.get(0)
-            })
-            .map_err(DbError::from)?;
+            })?;
     }
     Ok(true)
 }
-
 
 // ---------------------------------------------------------- startup and tray
 
@@ -2040,8 +1976,9 @@ pub async fn set_autostart(app: tauri::AppHandle, on: bool) -> Res<bool> {
     let r = if on { mgr.enable() } else { mgr.disable() };
     r.map_err(|e| CommandError::Invalid(format!("could not change the startup entry: {e}")))?;
     if on {
-        quote_startup_entry(&app)
-            .map_err(|e| CommandError::Invalid(format!("could not change the startup entry: {e}")))?;
+        quote_startup_entry(&app).map_err(|e| {
+            CommandError::Invalid(format!("could not change the startup entry: {e}"))
+        })?;
     }
     Ok(mgr.is_enabled().unwrap_or(on))
 }
@@ -2149,12 +2086,14 @@ pub fn update_endpoint(setting: &str) -> Option<url::Url> {
     if s.starts_with("http://") || s.starts_with("https://") {
         return url::Url::parse(s).ok();
     }
-    let s = s
-        .trim_start_matches("github.com/")
-        .trim_end_matches(".git");
+    let s = s.trim_start_matches("github.com/").trim_end_matches(".git");
     let mut parts = s.split('/');
     let (owner, name) = (parts.next()?, parts.next()?);
-    let ok = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let ok = |p: &str| {
+        !p.is_empty()
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
     if parts.next().is_some() || !ok(owner) || !ok(name) {
         return None;
     }
@@ -2172,10 +2111,18 @@ pub async fn find_update(app: &tauri::AppHandle) -> Res<Option<UpdateInfo>> {
     let repo: String = {
         let db = state.db.lock().await;
         db.conn()
-            .query_row("SELECT value FROM settings WHERE key = 'updates.repo'", [], |r| r.get(0))
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'updates.repo'",
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or_default()
     };
-    let repo = if repo.trim().is_empty() { DEFAULT_UPDATE_REPO.to_string() } else { repo };
+    let repo = if repo.trim().is_empty() {
+        DEFAULT_UPDATE_REPO.to_string()
+    } else {
+        repo
+    };
     let Some(endpoint) = update_endpoint(&repo) else {
         return Err(CommandError::Invalid(format!(
             "\"{repo}\" in Settings → Updates is not a GitHub owner/name or a URL"
@@ -2221,7 +2168,9 @@ pub async fn check_update(app: tauri::AppHandle) -> Res<Option<UpdateInfo>> {
 pub async fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -> Res<()> {
     let update = state.pending_update.lock().unwrap().take();
     let Some(update) = update else {
-        return Err(CommandError::Invalid("no update to install; check again".into()));
+        return Err(CommandError::Invalid(
+            "no update to install; check again".into(),
+        ));
     };
     #[cfg(windows)]
     if let Some(w) = tauri::Manager::get_webview_window(&app, "main") {
@@ -2234,7 +2183,10 @@ pub async fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -
             move |chunk, total| {
                 use tauri::Emitter;
                 got += chunk;
-                let _ = handle.emit("update-download", serde_json::json!({ "got": got, "total": total }));
+                let _ = handle.emit(
+                    "update-download",
+                    serde_json::json!({ "got": got, "total": total }),
+                );
             },
             || {},
         )
@@ -2247,7 +2199,9 @@ pub async fn install_update(app: tauri::AppHandle, state: State<'_, AppState>) -
                 format!("The update could not be installed: {text}")
             })
         })?;
-    state.quitting.store(true, std::sync::atomic::Ordering::Relaxed);
+    state
+        .quitting
+        .store(true, std::sync::atomic::Ordering::Relaxed);
     app.restart();
 }
 
@@ -2303,7 +2257,17 @@ mod tests {
             let mut seen = std::collections::HashSet::new();
             let mut offset = 0;
             loop {
-                let page = news_list(st(), "all".into(), Some(500), Some(offset), None, None, None).await.unwrap();
+                let page = news_list(
+                    st(),
+                    "all".into(),
+                    Some(500),
+                    Some(offset),
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
                 for r in &page {
                     assert!(seen.insert(r.id), "article {} came twice", r.id);
                 }
@@ -2314,28 +2278,108 @@ mod tests {
             }
             assert_eq!(seen.len(), 1200);
 
-            let hit = news_list(st(), "all".into(), None, None, None, Some("post 0007".into()), None).await.unwrap();
-            assert_eq!(hit.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Post 0007 100%_done"]);
+            let hit = news_list(
+                st(),
+                "all".into(),
+                None,
+                None,
+                None,
+                Some("post 0007".into()),
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                hit.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(),
+                ["Post 0007 100%_done"]
+            );
             // Every word must match; the feed name counts.
-            let hit = news_list(st(), "all".into(), None, None, None, Some("beta 0007".into()), None).await.unwrap();
+            let hit = news_list(
+                st(),
+                "all".into(),
+                None,
+                None,
+                None,
+                Some("beta 0007".into()),
+                None,
+            )
+            .await
+            .unwrap();
             assert_eq!(hit.len(), 1, "post 7 is in Beta Feed");
-            let hit = news_list(st(), "feed:1".into(), None, None, None, Some("0007".into()), None).await.unwrap();
+            let hit = news_list(
+                st(),
+                "feed:1".into(),
+                None,
+                None,
+                None,
+                Some("0007".into()),
+                None,
+            )
+            .await
+            .unwrap();
             assert!(hit.is_empty(), "the search stays inside the scope");
             // % and _ are text, not wildcards.
-            let all = news_list(st(), "all".into(), Some(5000), None, None, Some("100%_".into()), None).await.unwrap();
+            let all = news_list(
+                st(),
+                "all".into(),
+                Some(5000),
+                None,
+                None,
+                Some("100%_".into()),
+                None,
+            )
+            .await
+            .unwrap();
             assert_eq!(all.len(), 1200);
-            let none = news_list(st(), "all".into(), None, None, None, Some("100_%".into()), None).await.unwrap();
+            let none = news_list(
+                st(),
+                "all".into(),
+                None,
+                None,
+                None,
+                Some("100_%".into()),
+                None,
+            )
+            .await
+            .unwrap();
             assert!(none.is_empty());
             // Letter case is ignored in every script, not only A to Z.
             {
                 let handle = st().db.clone();
                 let db = handle.lock().await;
-                db.conn().execute("UPDATE news SET title = 'Новости дня' WHERE guid = 'g5'", []).unwrap();
-                db.conn().execute("UPDATE news SET title = 'Élan VITAL' WHERE guid = 'g6'", []).unwrap();
+                db.conn()
+                    .execute(
+                        "UPDATE news SET title = 'Новости дня' WHERE guid = 'g5'",
+                        [],
+                    )
+                    .unwrap();
+                db.conn()
+                    .execute("UPDATE news SET title = 'Élan VITAL' WHERE guid = 'g6'", [])
+                    .unwrap();
             }
-            let ru = news_list(st(), "all".into(), None, None, None, Some("новости".into()), None).await.unwrap();
+            let ru = news_list(
+                st(),
+                "all".into(),
+                None,
+                None,
+                None,
+                Some("новости".into()),
+                None,
+            )
+            .await
+            .unwrap();
             assert_eq!(ru.len(), 1, "Cyrillic, typed in lower case");
-            let fr = news_list(st(), "all".into(), None, None, None, Some("élan vital".into()), None).await.unwrap();
+            let fr = news_list(
+                st(),
+                "all".into(),
+                None,
+                None,
+                None,
+                Some("élan vital".into()),
+                None,
+            )
+            .await
+            .unwrap();
             assert_eq!(fr.len(), 1, "accented Latin");
         });
     }
@@ -2353,7 +2397,11 @@ mod tests {
         // script: the same words, no pictures.
         let cached = format!("<p>{words}</p><p>{words}</p>");
         let shown = cached_or_feed(&cached, feed);
-        assert_eq!(shown.matches("<img").count(), 3, "all three, not just the first");
+        assert_eq!(
+            shown.matches("<img").count(),
+            3,
+            "all three, not just the first"
+        );
 
         // A teaser with pictures, and a page with far more text: the page
         // is shown, with the feed's lead picture restored.
@@ -2379,13 +2427,20 @@ mod tests {
         let app = list_app();
         let st = || app.state::<AppState>();
         tauri::async_runtime::block_on(async {
-            let first = news_list(st(), "all".into(), Some(1), None, None, None, None).await.unwrap();
+            let first = news_list(st(), "all".into(), Some(1), None, None, None, None)
+                .await
+                .unwrap();
             let id = first[0].id;
             set_deleted(st(), vec![id], true).await.unwrap();
             purge_deleted(st(), None).await.unwrap();
             set_deleted(st(), vec![id], false).await.unwrap();
-            let all = news_list(st(), "all".into(), Some(5000), None, None, None, None).await.unwrap();
-            assert!(all.iter().all(|r| r.id != id), "the emptied article came back as a blank row");
+            let all = news_list(st(), "all".into(), Some(5000), None, None, None, None)
+                .await
+                .unwrap();
+            assert!(
+                all.iter().all(|r| r.id != id),
+                "the emptied article came back as a blank row"
+            );
         });
     }
 
@@ -2396,17 +2451,78 @@ mod tests {
         let st = || app.state::<AppState>();
         tauri::async_runtime::block_on(async {
             let titles = |v: &[ListItem]| v.iter().map(|r| r.title.clone()).collect::<Vec<_>>();
-            let asc = news_list(st(), "all".into(), Some(3), None, None, None, Some("title".into())).await.unwrap();
-            assert_eq!(titles(&asc), ["Post 0000 100%_done", "Post 0001 100%_done", "Post 0002 100%_done"]);
-            let desc = news_list(st(), "all".into(), Some(1), None, None, None, Some("-title".into())).await.unwrap();
+            let asc = news_list(
+                st(),
+                "all".into(),
+                Some(3),
+                None,
+                None,
+                None,
+                Some("title".into()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                titles(&asc),
+                [
+                    "Post 0000 100%_done",
+                    "Post 0001 100%_done",
+                    "Post 0002 100%_done"
+                ]
+            );
+            let desc = news_list(
+                st(),
+                "all".into(),
+                Some(1),
+                None,
+                None,
+                None,
+                Some("-title".into()),
+            )
+            .await
+            .unwrap();
             assert_eq!(desc[0].title, "Post 1199 100%_done");
-            let by_feed = news_list(st(), "all".into(), Some(5000), None, None, None, Some("-feed".into())).await.unwrap();
+            let by_feed = news_list(
+                st(),
+                "all".into(),
+                Some(5000),
+                None,
+                None,
+                None,
+                Some("-feed".into()),
+            )
+            .await
+            .unwrap();
             assert!(by_feed[..600].iter().all(|r| r.feed_title == "Beta Feed"));
             // Articles with an author come before those without, either way.
-            let by_author = news_list(st(), "all".into(), Some(5000), None, None, None, Some("-author".into())).await.unwrap();
-            assert!(by_author[..400].iter().all(|r| r.author.as_deref() == Some("Zed")));
-            let newest = news_list(st(), "all".into(), Some(1), None, None, None, None).await.unwrap();
-            let oldest = news_list(st(), "all".into(), Some(1), None, None, None, Some("date".into())).await.unwrap();
+            let by_author = news_list(
+                st(),
+                "all".into(),
+                Some(5000),
+                None,
+                None,
+                None,
+                Some("-author".into()),
+            )
+            .await
+            .unwrap();
+            assert!(by_author[..400]
+                .iter()
+                .all(|r| r.author.as_deref() == Some("Zed")));
+            let newest = news_list(st(), "all".into(), Some(1), None, None, None, None)
+                .await
+                .unwrap();
+            let oldest = news_list(
+                st(),
+                "all".into(),
+                Some(1),
+                None,
+                None,
+                None,
+                Some("date".into()),
+            )
+            .await
+            .unwrap();
             assert!(newest[0].published > oldest[0].published);
         });
     }
@@ -2426,27 +2542,46 @@ mod tests {
     #[test]
     fn every_scope_but_deleted_hides_deleted_articles() {
         for s in ["all", "unread", "starred", "feed:1", "folder:1", "label:1"] {
-            assert!(scope_filter(s).unwrap().0.contains("news.deleted = 0"), "{s}");
+            assert!(
+                scope_filter(s).unwrap().0.contains("news.deleted = 0"),
+                "{s}"
+            );
         }
-        assert!(scope_filter("deleted").unwrap().0.contains("news.deleted = 1"));
+        assert!(scope_filter("deleted")
+            .unwrap()
+            .0
+            .contains("news.deleted = 1"));
         assert!(scope_filter("nonsense").is_err());
     }
 
     #[test]
     fn update_endpoint_from_the_setting() {
         let gh = "https://github.com/me/snaprss/releases/latest/download/latest.json";
-        for v in ["me/snaprss", " me/snaprss/ ", "github.com/me/snaprss", "me/snaprss.git"] {
-            assert_eq!(update_endpoint(v).map(|u| u.to_string()).as_deref(), Some(gh), "{v}");
+        for v in [
+            "me/snaprss",
+            " me/snaprss/ ",
+            "github.com/me/snaprss",
+            "me/snaprss.git",
+        ] {
+            assert_eq!(
+                update_endpoint(v).map(|u| u.to_string()).as_deref(),
+                Some(gh),
+                "{v}"
+            );
         }
         assert_eq!(
-            update_endpoint("https://example.test/latest.json").map(|u| u.to_string()).as_deref(),
+            update_endpoint("https://example.test/latest.json")
+                .map(|u| u.to_string())
+                .as_deref(),
             Some("https://example.test/latest.json")
         );
         for bad in ["", "me", "me/snap rss", "a/b/c", "../x/y"] {
             assert!(update_endpoint(bad).is_none(), "{bad}");
         }
         assert_eq!(
-            update_endpoint(DEFAULT_UPDATE_REPO).map(|u| u.to_string()).as_deref(),
+            update_endpoint(DEFAULT_UPDATE_REPO)
+                .map(|u| u.to_string())
+                .as_deref(),
             Some("https://github.com/masterrite/SnapRSS/releases/latest/download/latest.json")
         );
     }

@@ -81,7 +81,14 @@ pub async fn update_feed(
         etag: feed.etag.clone(),
         last_modified: feed.last_modified.clone(),
     };
-    let result = fetch_as(client, &feed.xml_url, &known, cfg, feed.credentials.as_ref()).await;
+    let result = fetch_as(
+        client,
+        &feed.xml_url,
+        &known,
+        cfg,
+        feed.credentials.as_ref(),
+    )
+    .await;
     apply_one(db, feed, result)
 }
 
@@ -184,7 +191,9 @@ pub fn apply_fetched(db: &mut Db, fetched: Vec<Fetched>) -> Result<UpdateSummary
                         summary.sounds.push(s);
                     }
                 }
-                summary.notices.extend(report.notify.into_iter().map(|t| (feed.title.clone(), t)));
+                summary
+                    .notices
+                    .extend(report.notify.into_iter().map(|t| (feed.title.clone(), t)));
             }
             Ok(UpdateOutcome::Failed { .. }) => summary.failed += 1,
             Err(e) => {

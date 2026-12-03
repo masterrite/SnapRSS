@@ -27,7 +27,8 @@ pub fn sniff(bytes: &[u8]) -> Option<&'static str> {
     } else {
         let text = String::from_utf8_lossy(head).to_ascii_lowercase();
         let t = text.trim_start_matches('\u{feff}').trim_start();
-        (t.starts_with("<svg") || (t.starts_with("<?xml") && t.contains("<svg"))).then_some("image/svg+xml")
+        (t.starts_with("<svg") || (t.starts_with("<?xml") && t.contains("<svg")))
+            .then_some("image/svg+xml")
     }
 }
 
@@ -81,8 +82,11 @@ impl Db {
              ORDER BY icon_checked IS NOT NULL, id
              LIMIT ?2",
         )?;
-        let cutoff = (chrono::Utc::now() - chrono::Duration::days(14)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let rows = stmt.query_map(rusqlite::params![cutoff, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let cutoff = (chrono::Utc::now() - chrono::Duration::days(14))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let rows = stmt.query_map(rusqlite::params![cutoff, limit as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
         rows.collect::<Result<_, _>>().map_err(Into::into)
     }
 
@@ -93,7 +97,12 @@ impl Db {
     /// `feeds_needing_icons` gave it. A feed removed during the lookup can
     /// have its id reused by a new feed, which must not get the old site's
     /// icon.
-    pub fn store_icon(&self, feed_id: i64, site: &str, image: Option<&[u8]>) -> Result<(), DbError> {
+    pub fn store_icon(
+        &self,
+        feed_id: i64,
+        site: &str,
+        image: Option<&[u8]>,
+    ) -> Result<(), DbError> {
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let encoded = image
             .filter(|b| b.len() <= MAX_ICON_BYTES && sniff(b).is_some())
